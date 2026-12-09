@@ -1,0 +1,12 @@
+BasaltWorker
+
+This product is a clean-room implementation against the public AI Horde API
+(https://aihorde.net/api/swagger.json). It contains no code or data files from
+AI-Horde, horde-sdk or KoboldCpp (all licensed AGPL-3.0).
+
+Basalt (https://github.com/jesdga95/basalt, MIT) is a project by jesdga95;
+this application is not part of it.
+
+Prompt adapter tables
+---------------------
+To be listed here (model vendors' chat templates).

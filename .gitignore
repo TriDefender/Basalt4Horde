@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.log
+logs/
+.env
+secrets.*
+*.local.toml
+bridgeData*.py
+.idea/
+.vscode/
+tests/artifacts/
+basalt-worker-smoke.spec

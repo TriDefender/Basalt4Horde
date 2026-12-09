@@ -1,0 +1,39 @@
+[project]
+name = "basalt-worker"
+version = "0.7.0"
+description = "BasaltWorker - the Basalt <-> AI-Horde text-worker bridge with a TUI"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = [
+    "textual>=8.0,<9",
+    "httpx>=0.28,<1",
+    "pydantic>=2.12,<3",
+    "platformdirs>=4,<5",
+    "tomli-w>=1.2,<2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<10",
+    "pytest-asyncio>=1.5,<2",
+    "ruff>=0.17",
+    "pyinstaller>=6.21,<7",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
