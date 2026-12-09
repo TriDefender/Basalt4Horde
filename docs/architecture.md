@@ -210,6 +210,11 @@ shell has no command palette: the keys the Help pane lists are the whole truth.
 
 One token sheet and five shared widgets are the whole visual vocabulary; panes never name a
 colour. Cards and buttons are boxes, list rows are rows; whatever highlights is clickable.
+
+The Jobs pane may show what a job was given, and only through one door: the runtime keeps a
+job's text in memory — bounded, never published, never logged — only while prompt visibility
+is on, and forgets it the moment it is turned off. Off, which is the default, there is nothing
+to show.
 [pane-recipe.md](pane-recipe.md) is the guide a pane is written from, and
 `tests/tui/layout.py` asserts three rules in every pane test, at 80×24 and at 200×60: every
 interactive widget is on screen or inside a scrolling ancestor of its own; the cell in the
@@ -248,6 +253,7 @@ one parent on different edges do not overlap.
 | Every stop path drains, then marks maintenance | `WorkerSupervisor.stop_worker`, `_shutdown` |
 | The runtime imports no Textual; the store imports no Textual | the import graph; a test that imports the store in a fresh interpreter |
 | Prompts are never logged; no secret is written to disk unredacted | the runners' events carry ids and lengths only; `logsink.redact` |
+| A job's text exists in memory only while prompts are shown, and never in an event | `WorkerSupervisor.set_show_prompts` (forgets at once when turned off); `BridgeApp.job_text` is the one way the interface reads it |
 | A launched worker works: it starts by itself, and only a stop by hand keeps it stopped | `WorkerSupervisor.start_when_ready`; `tests/integration/test_serve.py` |
 | One dialog flow at a time | `BridgeApp._dialog_flow`; `tests/tui/test_app.py` |
 | The shell's header and footer are never covered; every interactive widget is visible | `tests/tui/layout.py`, `tests/tui/test_app.py` |

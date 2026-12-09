@@ -99,10 +99,12 @@ async def test_the_worker_supervisor_is_the_supervisor_port_member_by_member() -
         assert sorted(members(SupervisorPort)) == [
             "delete_worker",
             "engine_action",
+            "job_payload",
             "reload_settings",
             "request_exit",
             "run",
             "set_maintenance",
+            "set_show_prompts",
             "start_worker",
             "state",
             "stop_worker",

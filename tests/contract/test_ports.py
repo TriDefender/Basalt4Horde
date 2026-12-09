@@ -79,14 +79,22 @@ def test_the_horde_facts_seam_is_satisfied_by_a_stub() -> None:
 
 
 def test_every_supervisor_port_member_is_a_distinct_name() -> None:
+    """The seam's exact membership.
+
+    Changed once, on purpose, at the interface gate: ``set_show_prompts`` and ``job_payload``
+    carry the plan's privacy feature (a job's text, shown only while prompt visibility is on).
+    Any other change to this list is a change to a frozen file and must be reported, not made.
+    """
     members = [name for name in vars(SupervisorPort) if not name.startswith("_")]
     assert sorted(members) == [
         "delete_worker",
         "engine_action",
+        "job_payload",
         "reload_settings",
         "request_exit",
         "run",
         "set_maintenance",
+        "set_show_prompts",
         "start_worker",
         "state",
         "stop_worker",

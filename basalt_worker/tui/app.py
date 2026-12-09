@@ -964,9 +964,25 @@ class BridgeApp(App[None]):
         self._refresh_ui()
 
     async def privacy_toggle(self, message: PrivacyToggle) -> None:
-        """``PrivacyToggle``: show, hide or flip prompt visibility in the store."""
-        self._store.toggle_privacy(message.show)
+        """``PrivacyToggle``: show, hide or flip prompt visibility — in the store and in the runtime.
+
+        The runtime keeps what a job was given only while prompts are shown, and forgets it
+        the moment they are not.
+        """
+        show = self._store.toggle_privacy(message.show)
+        if self._supervisor_ref is not None:
+            await self._supervisor_ref.set_show_prompts(show)
         self._refresh_ui()
+
+    async def job_text(self, job_id: str) -> dict[str, Any] | None:
+        """What job ``job_id`` was given — only while prompts are shown; ``None`` otherwise.
+
+        The one way a pane may read a job's text. Off, nothing is kept to answer with.
+        """
+        supervisor = self._supervisor_ref
+        if supervisor is None or not self._store.state.privacy_show_prompts:
+            return None
+        return await supervisor.job_payload(job_id)
 
     async def alert_dismiss(self, message: AlertDismiss) -> None:
         """``AlertDismiss``: drop the alert with the message's key from the store."""

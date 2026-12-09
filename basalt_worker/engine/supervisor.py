@@ -71,6 +71,42 @@ _MIN_DEADLINE_S = 5.0
 _STREAMING_CHAT_TRUSTED_S = 600.0
 _STREAMING_CHAT_UNTRUSTED_S = 200.0
 
+#: What the interface may be shown of a job (only while prompts are shown): as many jobs as it
+#: lists, and at most this many characters per job.
+_PROMPT_HISTORY = 200
+_PROMPT_CHARS = 16_384
+
+
+def _given_text(job: dict[str, Any]) -> dict[str, Any]:
+    """What a job was given, for the interface's eyes only: its prompt, or the chat's messages.
+
+    Nothing else of the pop is kept. A chat message whose content is not text is named, not
+    kept, and the whole is capped at :data:`_PROMPT_CHARS` characters per job.
+    """
+    payload = job.get("payload") or {}
+    if not isinstance(payload, dict):
+        return {"kind": "chat" if job.get("chat") else "prompt"}
+    if not job.get("chat"):
+        prompt = str(payload.get("prompt") or "")
+        return {"kind": "prompt", "prompt": _clip(prompt, 0)[0]}
+    messages: list[dict[str, str]] = []
+    used = 0
+    for message in payload.get("messages") or []:
+        if not isinstance(message, dict) or used > _PROMPT_CHARS:
+            continue
+        content = message.get("content")
+        text, used = _clip(content if isinstance(content, str) else "(not text)", used)
+        messages.append({"role": str(message.get("role") or ""), "content": text})
+    return {"kind": "chat", "messages": messages}
+
+
+def _clip(text: str, used: int) -> tuple[str, int]:
+    """``text`` cut so that it and the ``used`` characters before it stay within the cap."""
+    room = _PROMPT_CHARS - used
+    if len(text) <= room:
+        return text, used + len(text)
+    return text[: max(room, 0)] + "…", _PROMPT_CHARS
+
 
 class WorkerSupervisor:
     """Owns the worker's state machine, the pop loop and the horde actions; satisfies
@@ -125,6 +161,8 @@ class WorkerSupervisor:
         self._resume_when_ready = False
         self._exiting = False
         self._exit_event = asyncio.Event()
+        self._show_prompts = settings.ui.show_prompts
+        self._prompts: dict[str, dict[str, Any]] = {}  # job id -> what it was given; only while prompts are shown
         self._background: set[asyncio.Task[None]] = set()  # keeps short-lived tasks alive until they are done
         bus.subscribe(self._on_bus_event)
 
@@ -281,6 +319,29 @@ class WorkerSupervisor:
         if self._state == "maintenance":
             await self._set("stopped", "maintenance cleared")
 
+    async def set_show_prompts(self, on: bool) -> None:
+        """Keep what this session's jobs are given in memory, or forget it (the interface's privacy toggle).
+
+        Off — the default — keeps nothing and forgets what it kept at once.
+        """
+        self._show_prompts = bool(on)
+        if not self._show_prompts:
+            self._prompts.clear()
+
+    async def job_payload(self, job_id: str) -> dict[str, Any] | None:
+        """What job ``job_id`` was given; ``None`` unless prompts are shown and the job is remembered."""
+        if not self._show_prompts:
+            return None
+        kept = self._prompts.get(job_id)
+        return dict(kept) if kept is not None else None
+
+    def _remember(self, job: dict[str, Any]) -> None:
+        """Keep one job's text, newest last, at most :data:`_PROMPT_HISTORY` jobs."""
+        job_id = str(job.get("id"))
+        self._prompts[job_id] = _given_text(job)
+        while len(self._prompts) > _PROMPT_HISTORY:
+            del self._prompts[next(iter(self._prompts))]
+
     async def update_worker_info(
         self, *, info: str | None = None, name: str | None = None, team: str | None = None
     ) -> None:
@@ -327,6 +388,7 @@ class WorkerSupervisor:
                 self.worker_id = str(record.get("id"))
             # without a record the horde learns the worker under its new name on the first pop
         self._settings = settings
+        await self.set_show_prompts(settings.ui.show_prompts)  # a save re-syncs the session with the setting
         await self._refresh_advertisement()
         await self._bus.publish(
             LogEvent(level="info", message="settings reloaded; the poll and monitor intervals apply at the next start")
@@ -423,6 +485,8 @@ class WorkerSupervisor:
             engine_model = self._engine.facts.model_id
         else:
             engine_model = model
+        if self._show_prompts:
+            self._remember(job)
         ctx = JobContext(
             job_id=str(job.get("id")),
             kind="chat" if chat else "prompt",
@@ -809,5 +873,6 @@ class WorkerSupervisor:
         with suppress(Exception):
             if self._lock is not None:
                 self._lock.release()
+        self._prompts.clear()  # nothing of the jobs' text outlives the session
         with suppress(Exception):
             await self._bus.publish(LogEvent(level="info", message="worker stopped"))

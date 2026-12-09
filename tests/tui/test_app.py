@@ -103,6 +103,8 @@ class FakeSupervisor:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.start_refusal: WorkerRefused | None = None
         self.reload_refusal: Exception | None = None
+        self.shown = False  # whether the runtime keeps jobs' text (the privacy toggle)
+        self.payloads: dict[str, dict[str, Any]] = {}  # what the fake runtime "remembers" per job id
         self.engine_refusal: EngineError | None = None
         self.horde_refusal: HordeError | None = None
 
@@ -130,6 +132,14 @@ class FakeSupervisor:
 
     async def delete_worker(self, *, confirm_name: str) -> None:
         self.calls.append(("delete_worker", {"confirm_name": confirm_name}))
+
+    async def set_show_prompts(self, on: bool) -> None:
+        self.calls.append(("set_show_prompts", {"on": on}))
+        self.shown = on
+
+    async def job_payload(self, job_id: str) -> dict[str, Any] | None:
+        self.calls.append(("job_payload", {"job_id": job_id}))
+        return dict(self.payloads.get(job_id)) if self.shown else None
 
     async def reload_settings(self, settings: Settings) -> None:
         self.calls.append(("reload_settings", {"settings": settings}))
@@ -802,6 +812,40 @@ async def test_job_select_privacy_toggle_and_alert_dismiss_reach_the_store() -> 
         app.post_message(JobSelect(None))
         await pilot.pause()
         assert app._store.state.selected_job is None
+
+
+async def test_prompt_visibility_reaches_the_runtime_and_a_job_s_text_is_read_only_while_shown() -> None:
+    """Hidden: ``job_text`` answers None without asking the runtime. Shown: the toggle reaches it and the text comes back.
+
+    The runtime keeps what a job was given only while prompts are shown and forgets it the
+    moment they are not, so the interface has nothing to show for a hidden session.
+    """
+    fake = FakeSupervisor()
+    fake.payloads["job-1"] = {"kind": "prompt", "prompt": "a fake prompt"}
+    app = build_app(supervisor=fake)
+    async with app.run_test(size=(80, 24)) as pilot:
+        assert await app.job_text("job-1") is None
+        assert fake.named("job_payload") == []  # hidden: the runtime is not even asked
+        app.post_message(PrivacyToggle(show=True))
+        await settle(pilot, app)
+        assert fake.named("set_show_prompts") == [{"on": True}]
+        assert await app.job_text("job-1") == {"kind": "prompt", "prompt": "a fake prompt"}
+        app.post_message(PrivacyToggle(show=False))
+        await settle(pilot, app)
+        assert fake.named("set_show_prompts")[-1] == {"on": False}
+        assert await app.job_text("job-1") is None
+        assert len(fake.named("job_payload")) == 1  # hidden again: not asked again
+
+
+async def test_no_job_text_without_a_runtime_even_when_prompts_are_shown() -> None:
+    """A detached shell answers None whatever the toggle says."""
+    store = Store(demo_settings())
+    app = build_app(store=store)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.post_message(PrivacyToggle(show=True))
+        await settle(pilot, app)
+        assert app._store.state.privacy_show_prompts is True
+        assert await app.job_text("job-1") is None
 
 
 async def test_worker_info_save_adopts_a_new_name_into_the_settings() -> None:

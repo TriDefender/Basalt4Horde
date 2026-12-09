@@ -23,7 +23,13 @@ import pytest
 
 from basalt_worker.adapters.basalt_client import BasaltClient
 from basalt_worker.adapters.horde_client import HordeClient, HordeError
-from basalt_worker.config.settings import AdapterSettings, CardOverrideSettings, Settings, WorkerSettings
+from basalt_worker.config.settings import (
+    AdapterSettings,
+    CardOverrideSettings,
+    Settings,
+    UiSettings,
+    WorkerSettings,
+)
 from basalt_worker.constants import BRIDGE_AGENT
 from basalt_worker.core.model_card import EngineFacts, HordeFacts
 from basalt_worker.engine import capabilities
@@ -847,6 +853,120 @@ async def test_a_managed_restart_drains_then_resumes(monkeypatch: pytest.MonkeyP
         h.engine.state = "ready"
         await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
         await wait_until(lambda: h.sup.state == "online")
+
+
+# -- Prompt visibility: the interface's privacy toggle --------------------------------------------
+
+PROMPT_TEXT = "the quick brown fox jumps over the lazy dog"
+CHAT_TEXT = "Tell me about the aurora, please."
+
+
+async def test_nothing_of_a_job_is_kept_while_prompts_are_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default: a job runs and nothing of what it was given is kept to show."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        records: list[RecordedJob] = []
+        monkeypatch.setattr(supervisor_module, "run_prompt_job", recording_runner(h.clock, records))
+        await h.sup.start_worker()
+        h.horde.jobs.append({"id": "j-hidden", "model": "test-model", "payload": {"prompt": PROMPT_TEXT}})
+        await wait_until(lambda: len(records) == 1)
+        assert h.sup._show_prompts is False
+        assert await h.sup.job_payload("j-hidden") is None
+        assert h.sup._prompts == {}
+
+
+async def test_a_shown_prompt_is_kept_for_the_interface_and_never_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shown: a job's prompt is kept for ``job_payload`` — and no event ever carries it (G11)."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        records: list[RecordedJob] = []
+        monkeypatch.setattr(supervisor_module, "run_prompt_job", recording_runner(h.clock, records))
+        await h.sup.set_show_prompts(True)
+        await h.sup.start_worker()
+        h.horde.jobs.append({"id": "j-shown", "model": "test-model", "payload": {"prompt": PROMPT_TEXT}})
+        await wait_until(lambda: len(records) == 1)
+        await h.wait_idle()
+        assert await h.sup.job_payload("j-shown") == {"kind": "prompt", "prompt": PROMPT_TEXT}
+        assert await h.sup.job_payload("no-such-job") is None
+        published = " ".join(
+            str(getattr(event, "message", "")) + str(getattr(event, "detail", "")) for event in h.events
+        )
+        assert PROMPT_TEXT not in published, "the prompt reached an event"
+
+
+async def test_job_payload_answers_nothing_while_hidden_whatever_the_memory_holds() -> None:
+    """A second lock on the same door: hidden means None, even for text that is in memory."""
+    async with harness() as h:
+        h.sup._prompts["j1"] = {"kind": "prompt", "prompt": "left over"}
+        assert await h.sup.job_payload("j1") is None
+
+
+async def test_hiding_prompts_forgets_what_was_kept_at_once() -> None:
+    """The toggle turned off: what was kept is gone before the call returns."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember({"id": "j1", "payload": {"prompt": "kept while shown"}})
+        assert await h.sup.job_payload("j1") == {"kind": "prompt", "prompt": "kept while shown"}
+        await h.sup.set_show_prompts(False)
+        assert h.sup._prompts == {}
+        assert await h.sup.job_payload("j1") is None
+
+
+async def test_a_chat_job_keeps_its_messages_and_only_text() -> None:
+    """A chat job: role and text per message; content that is not text is named, not kept."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember(
+            {
+                "id": "c1",
+                "chat": True,
+                "payload": {
+                    "messages": [
+                        {"role": "system", "content": "You are terse."},
+                        {"role": "user", "content": CHAT_TEXT},
+                        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:…"}}]},
+                    ],
+                    "max_tokens": 16,
+                },
+            }
+        )
+        assert await h.sup.job_payload("c1") == {
+            "kind": "chat",
+            "messages": [
+                {"role": "system", "content": "You are terse."},
+                {"role": "user", "content": CHAT_TEXT},
+                {"role": "user", "content": "(not text)"},
+            ],
+        }
+
+
+async def test_the_kept_text_is_capped_per_job_and_in_how_many_jobs_are_kept() -> None:
+    """A long prompt is cut with a marker; only the newest jobs are remembered."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember({"id": "long", "payload": {"prompt": "x" * (supervisor_module._PROMPT_CHARS * 2)}})
+        kept = await h.sup.job_payload("long")
+        assert kept is not None and kept["prompt"].endswith("…")
+        assert len(kept["prompt"]) == supervisor_module._PROMPT_CHARS + 1
+        for index in range(supervisor_module._PROMPT_HISTORY + 5):
+            h.sup._remember({"id": f"j{index}", "payload": {"prompt": "p"}})
+        assert len(h.sup._prompts) == supervisor_module._PROMPT_HISTORY
+        assert await h.sup.job_payload("long") is None  # the oldest were forgotten
+        newest = f"j{supervisor_module._PROMPT_HISTORY + 4}"
+        assert await h.sup.job_payload(newest) == {"kind": "prompt", "prompt": "p"}
+
+
+async def test_saving_settings_resyncs_prompt_visibility_with_the_setting() -> None:
+    """A save is the moment the session's toggle follows ``ui.show_prompts`` again."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember({"id": "j1", "payload": {"prompt": "kept"}})
+        await h.sup.reload_settings(Settings(worker=WorkerSettings(name=NAME)))  # show_prompts is off by default
+        assert h.sup._show_prompts is False and h.sup._prompts == {}
+        await h.sup.reload_settings(Settings(worker=WorkerSettings(name=NAME), ui=UiSettings(show_prompts=True)))
+        assert h.sup._show_prompts is True
 
 
 # -- Launch-start: the worker starts by itself when the program runs -------------------------------

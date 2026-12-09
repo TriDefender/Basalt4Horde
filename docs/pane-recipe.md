@@ -55,10 +55,18 @@ One dialog at a time. While a confirm is on screen, a further request that would
 is dropped, not queued — a key tapped twice gives one dialog. A pane has nothing to do
 for this; it is why a pane must not disable a control "while a dialog is open".
 
-The shell answers these questions for you (public App properties):
+The shell answers these questions for you (public App properties and methods):
 `app.open_config` (the `BasaltConfig` the editor works on), `app.config_issues`,
 `app.weights` (the last `scan_weights` result), `app.settings`. The Logs pane alone
 takes a constructor argument (`log_path`); every other pane takes none.
+
+**A job's text has one door.** `await app.job_text(job_id)` returns what a job was
+given — `{"kind": "prompt", "prompt"}` or `{"kind": "chat", "messages"}` — and
+`None` unless prompts are shown (`state.privacy_show_prompts`, flipped by posting
+`PrivacyToggle`). The runtime keeps a job's text only while prompts are shown and
+forgets it the moment they are not, so there is nothing to show for a hidden
+session. A pane never reads a prompt anywhere else, never puts one in a log line,
+and never keeps a copy of its own.
 
 ## 4. Layout and styling
 
@@ -94,7 +102,6 @@ Log pane does.
 
 **Panes define no key bindings.** Every key is the shell's and is listed by the Help
 pane; a pane's controls are reached with the focus and enter/space, or with the mouse.
-
 ## 5. Testing recipe
 
 In `tests/tui/test_<pane>.py`, drive a real app like the shell does:

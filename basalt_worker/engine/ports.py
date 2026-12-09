@@ -131,6 +131,22 @@ class SupervisorPort(Protocol):
         """Apply new settings: overrides rebuild the card at once; intervals apply at the next start."""
         ...
 
+    async def set_show_prompts(self, on: bool) -> None:
+        """Keep what this session's jobs were given in memory for the interface, or forget it.
+
+        Off — the default — keeps nothing and forgets what it kept. It is the interface's
+        privacy toggle; nothing of it ever reaches an event or the log.
+        """
+        ...
+
+    async def job_payload(self, job_id: str) -> dict[str, Any] | None:
+        """What job ``job_id`` was given: ``{"kind": "prompt", "prompt"}`` or ``{"kind": "chat", "messages"}``.
+
+        Only while prompts are shown and only for a job of this session that is still
+        remembered; ``None`` otherwise.
+        """
+        ...
+
     async def engine_action(self, action: str, payload: Any = None) -> dict[str, Any]:
         """Run one of :data:`ENGINE_ACTIONS`; a managed restart pauses the worker around it."""
         ...
