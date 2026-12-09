@@ -327,13 +327,14 @@ async def test_logs_pane_posts_no_bridge_message() -> None:
 
 
 async def test_help_keys_table_lists_the_pane_keys_in_order() -> None:
-    """1–9 and 0 map to the pane names in PANE_NAMES order, then the single-letter keys follow."""
+    """1–9 and 0 map to the pane titles in PANE_NAMES order; a registry name never shows."""
     app = PaneApp("help")
     async with app.run_test(size=(200, 60)):
         keys = plain(app.pane.query_one("#keys", Static))
         digits = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         for key, name in zip(digits, PANE_NAMES, strict=True):
-            assert f"{key}  switch to the {name} pane" in keys
+            assert f"{key}  open the {pane_class(name).TITLE} pane" in keys
+        assert "engine_config" not in keys and "model_card" not in keys  # titles, not names
         for row in (
             "s  start/stop the worker",
             "r  refresh",

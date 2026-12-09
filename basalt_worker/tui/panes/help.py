@@ -12,12 +12,16 @@ from textual.markup import escape
 from textual.widgets import Static
 
 from basalt_worker.constants import BRIDGE_AGENT, __version__
+from basalt_worker.tui import panes
 from basalt_worker.tui.messages import PANE_NAMES
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
 from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill, Sparkline, StatusCard
 
 __all__ = ["HelpPane"]
+
+#: The sidebar key of each pane, in ``PANE_NAMES`` order: ``1``…``9`` for the first nine, ``0`` for the tenth.
+PANE_KEYS: tuple[str, ...] = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
 #: The sentence the dialect's promise is made of (shown verbatim).
 MOUSE_SENTENCE = (
@@ -61,9 +65,10 @@ class HelpPane(Pane):
 
     def _keys_text(self) -> str:
         """The keys table, one line per key; every word of it escaped (it is data)."""
+        # The pane keys are read from the registry, so the help shows the titles the sidebar shows.
         rows = [
-            f"{key}  switch to the {name} pane"
-            for key, name in zip(("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), PANE_NAMES, strict=True)
+            f"{key}  open the {panes.pane_class(name).TITLE} pane"
+            for key, name in zip(PANE_KEYS, PANE_NAMES, strict=True)
         ]
         rows += [
             "s  start/stop the worker",
