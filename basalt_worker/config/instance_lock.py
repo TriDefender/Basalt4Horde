@@ -70,11 +70,16 @@ def pid_alive(pid: int) -> bool:
 def acquire(path: Path) -> InstanceLock | None:
     """Create ``path`` exclusively and write our PID into it.
 
-    Returns None while a live process holds the lock. A lock file left by a dead process is
-    removed once and the creation is retried a single time; a second failure means another
-    process won the race, so None is returned.
+    The lock lives in the config directory, which is created on demand. Returns None while a
+    live process holds the lock (or the directory cannot be made). A lock file left by a dead
+    process is removed once and the creation is retried a single time; a second failure means
+    another process won the race, so None is returned.
     """
     pid = os.getpid()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
     try:
         return _create(path, pid)
     except FileExistsError:

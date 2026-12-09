@@ -36,6 +36,16 @@ def test_acquire_creates_the_file_with_our_pid(tmp_path) -> None:
     assert path.read_text(encoding="ascii").strip() == str(os.getpid())
 
 
+def test_acquire_makes_a_missing_config_directory_instead_of_failing(tmp_path) -> None:
+    """The lock sits in the config directory; on a first run that directory does not exist yet."""
+    path = tmp_path / "not-yet" / "config" / "basalt-worker.lock"
+    lock = acquire(path)
+    assert isinstance(lock, InstanceLock)
+    assert path.read_text(encoding="ascii").strip() == str(os.getpid())
+    lock.release()
+    assert not path.exists()
+
+
 def test_second_acquire_on_the_same_path_fails_while_the_pid_is_alive(tmp_path) -> None:
     """A live holder keeps a second instance out (plan D16)."""
     lock = acquire(tmp_path / "basalt-worker.lock")
