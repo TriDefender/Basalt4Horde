@@ -20,6 +20,7 @@ are public for whoever composes the runtime and are deliberately not part of the
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
@@ -155,6 +156,8 @@ class EngineSupervisor:
         self._restart_times: list[float] = []  # clock() of auto-restarts, pruned to the window
         self._restart_at: float | None = None  # clock() when the pending restart fires
         self._given_up = False  # restart budget spent until an explicit launch/restart
+        self._launched_at: float | None = None  # clock() of the last successful launch (the start timeout)
+        self._start_alerted = False  # the current launch already raised the start-timeout alert
 
     # --- EnginePort views -------------------------------------------------
 
@@ -222,6 +225,7 @@ class EngineSupervisor:
         self._reset_restart_bookkeeping()
         if not await self._launch():
             raise EngineError("launch", _LAUNCH_REFUSAL)
+        await self._refresh_facts()
         manager = self._manager
         return {"status": "launched", "pid": manager.pid if manager is not None else None}
 
@@ -232,6 +236,7 @@ class EngineSupervisor:
         self._user_stopped = True  # before stopping: the loop must not read this death as a crash
         self._reset_restart_bookkeeping()
         await self._teardown_process()
+        await self._refresh_facts()
         return {"status": "stopped"}
 
     async def _action_restart(self) -> dict[str, Any]:
@@ -243,8 +248,19 @@ class EngineSupervisor:
         await self._teardown_process()
         if not await self._launch():
             raise EngineError("restart", _LAUNCH_REFUSAL)
+        await self._refresh_facts()
         manager = self._manager
         return {"status": "launched", "pid": manager.pid if manager is not None else None}
+
+    async def _refresh_facts(self) -> None:
+        """Gather the facts now, so a process action returns with the engine's real state.
+
+        Without this, ``state`` and ``facts`` would still describe the engine that was just
+        stopped until the next loop iteration — and the worker would resume against an engine
+        that is still restarting. Best effort: the action stands on its own result.
+        """
+        with contextlib.suppress(Exception):
+            await self._watch.refresh()
 
     async def _control(self, call: Callable[[], Awaitable[dict[str, Any]]], action: str) -> dict[str, Any]:
         """Run one control call, translate failures, refresh the facts, return the answer."""
@@ -306,10 +322,42 @@ class EngineSupervisor:
     # --- supervision --------------------------------------------------------
 
     async def _supervise(self) -> None:
-        """One supervision pass: the down watch (both modes) and the process watch (managed)."""
+        """One supervision pass: the down watch (both modes), the start timeout and the process watch."""
         await self._watch_down()
+        await self._watch_start_timeout()
         await self._watch_death()
         await self._watch_restart_due()
+
+    async def _watch_start_timeout(self) -> None:
+        """One alert when a launched engine has not become ready within ``engine.start_timeout_s``.
+
+        A process that stays alive without ever answering ready is not "down" and never
+        triggers the unreachable alert; this is what tells a long model load from a hung one.
+        """
+        if self._watch.state in ("ready", "asleep"):
+            self._start_alerted = False
+            return
+        manager = self._manager
+        if (
+            self._start_alerted
+            or self._launched_at is None
+            or manager is None
+            or not manager.running
+            or self._clock() - self._launched_at < self._settings.engine.start_timeout_s
+        ):
+            return
+        self._start_alerted = True
+        await self._bus.publish(
+            AlertEvent(
+                level="warning",
+                title="Engine did not become ready",
+                body=(
+                    f"The engine has not answered ready within {int(self._settings.engine.start_timeout_s)} s "
+                    f"(it is {self._watch.state}). Check its config and its output below."
+                ),
+                key="engine-start-timeout",
+            )
+        )
 
     async def _watch_down(self) -> None:
         """Track the watch's down state: one alert per episode; in managed + auto-restart
@@ -484,6 +532,8 @@ class EngineSupervisor:
             self._process = handle
             self._was_running = True
             self._user_stopped = False
+            self._launched_at = self._clock()
+            self._start_alerted = False
             await self._bus.publish(LogEvent(level="info", message=f"engine launched (pid {handle.pid})"))
             self._start_pump(manager, handle)
             return True

@@ -164,6 +164,7 @@ def make_rig(
     binary: bool = True,
     active_config: bool | str = True,
     interval: float = 0.25,  # an exact binary fraction: fake-clock arithmetic stays exact
+    start_timeout: float = 10.0,
     loaded: str | None = None,
     vision: bool = False,
     sleep: Callable[[float], Any] | None = None,
@@ -175,7 +176,7 @@ def make_rig(
     fake = FakeBasalt(api_key=FAKE_KEY)
     fake.vision = vision
     fake.loaded = loaded
-    engine: dict[str, Any] = {"mode": mode, "auto_restart": auto_restart, "url": url}
+    engine: dict[str, Any] = {"mode": mode, "auto_restart": auto_restart, "url": url, "start_timeout_s": start_timeout}
     binary_path: Path | None = None
     if binary:
         binary_path = tmp_path / "basalt.exe"
@@ -671,6 +672,27 @@ async def test_stop_works_without_run_and_is_idempotent(tmp_path: Path) -> None:
     assert not (rig.work_dir / KEY_FILE_NAME).exists()
 
 
+async def test_an_engine_that_never_becomes_ready_raises_one_start_timeout_alert(tmp_path: Path) -> None:
+    """Alive but never ready is neither "down" nor "crashed": only the start timeout tells a hung start."""
+    rig = make_rig(tmp_path, mode="managed")
+    rig.fake.starting = True  # health answers 503 "starting" forever
+    task = rig.start_run()
+    await run_until_clock(task, rig.clock, rig.clock() + 9.75)  # inside the 10 s start timeout
+    assert rig.alerts("engine-start-timeout") == []
+    await run_until_clock(task, rig.clock, rig.clock() + 30.0)
+    await rig.wait_idle()
+    alerts = rig.alerts("engine-start-timeout")
+    assert len(alerts) == 1 and alerts[0].level == "warning"
+    assert "within 10 s" in alerts[0].body and "starting" in alerts[0].body
+    rig.fake.starting = False
+    rig.fake.loaded = "test-model"
+    await run_until(task, lambda: rig.supervisor.state == "ready")
+    await run_until_clock(task, rig.clock, rig.clock() + 20.0)  # a ready engine is not a late one
+    assert len(rig.alerts("engine-start-timeout")) == 1
+    await rig.supervisor.stop()
+    await task
+
+
 # --- orchestrator hardening: one launch at a time, a key before launch, odd payloads -----
 
 
@@ -728,3 +750,22 @@ async def test_a_payload_naming_no_model_means_the_server_default(tmp_path: Path
     assert [call for call in rig.fake.calls if call[1] == "/v1/load"] == [
         ("POST", "/v1/load", {}, f"Bearer {FAKE_KEY}")
     ]
+
+
+@pytest.mark.parametrize("action_name", ["launch", "stop", "restart"])
+async def test_a_process_action_returns_with_the_engines_real_state_not_a_stale_one(
+    tmp_path: Path, action_name: str
+) -> None:
+    """Whoever asked must be able to trust ``state`` at once: the worker resumes a restart on it."""
+    rig = make_rig(tmp_path, mode="managed", loaded="test-model", auto_restart=False)
+    loop = rig.start_run()
+    await run_until(loop, lambda: rig.supervisor.state == "ready")
+    assert rig.supervisor.facts.loaded is True
+
+    rig.fake.down = True  # the engine just went away; the loop has not looked yet
+    await rig.supervisor.action(action_name)
+
+    assert rig.supervisor.state == "down"  # gathered by the action itself, not left over from before
+    assert rig.supervisor.facts.reachable is False
+    await rig.supervisor.stop()
+    await loop
