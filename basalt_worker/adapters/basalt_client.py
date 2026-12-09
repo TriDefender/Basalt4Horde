@@ -388,3 +388,24 @@ class BasaltClient:
         """``POST /tokenize`` — the engine's token ids for ``content``."""
         body: dict[str, Any] = await self._request_json("POST", "/tokenize", json_body={"content": content})
         return body["tokens"]
+
+    async def apply_template(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        chat_template_kwargs: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> str:
+        """``POST /apply-template`` — render ``messages`` with the model's chat template."""
+        body: dict[str, Any] = {"messages": messages}
+        if model is not None:
+            body["model"] = model
+        if chat_template_kwargs is not None:
+            body["chat_template_kwargs"] = chat_template_kwargs
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
+        result: Any = await self._request_json("POST", "/apply-template", json_body=body)
+        if not isinstance(result, dict) or not isinstance(result.get("prompt"), str):
+            raise BasaltError(200, "http")
+        return result["prompt"]

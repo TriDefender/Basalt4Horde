@@ -2,11 +2,14 @@
 ``stream_raw``, ``_raw_request`` and ``fallback_prompt``.
 
 A horde prompt job (``ctx.kind == "prompt"``) carries a raw KoboldAI payload. The runner
-adapts the prompt into the served model's instruct format with a thinking budget
-(``core.prompt_adapter``), maps the payload onto the raw endpoint body
-(``core.prompt_jobs.build_raw_request``), streams ``POST /api/extra/generate/stream``
-under the bridge-side cut-offs (job deadline, runaway cap, thinking budget), applies the
-KoboldAI output rules (stop backfill, output flags, empty-generation fallback) and submits
+classifies the prompt against the client format tables (``core.prompt_adapter.rewrite``):
+an instruct prompt is rendered with the served model's own chat template
+(``POST /apply-template``) and its continuation is rewritten back into the client's format,
+while anything else — and any template render that fails — is sent as the client wrote it.
+The payload is mapped onto the raw endpoint body (``core.prompt_jobs.build_raw_request``),
+the response streams from ``POST /api/extra/generate/stream`` under the bridge-side
+cut-offs (job deadline, runaway cap, thinking budget), the KoboldAI output rules apply
+(stop backfill, output flags, empty-generation retry) and the runner submits
 ``{id, generation, seed}`` — or faults the job with the right reason. Events and logs carry
 lengths, ids and kinds, never prompt or reply text (G11). A popped job is always answered:
 an unexpected exception faults the job before it surfaces.
@@ -155,7 +158,21 @@ def classify_fault(error: BasaltError) -> FaultReason:
 
 
 async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
-    """The body of :func:`run_prompt_job`, everything except the cancellation guard."""
+    """The body of :func:`run_prompt_job`, everything except the cancellation guard.
+
+    The rewriter and the template snapshot are imported here rather than at module import:
+    the two modules land with their own slices, and a module-level import would break
+    collection while they do not exist yet.
+    """
+    from basalt_worker.core.prompt_adapter.rewrite import (
+        classify_incoming,
+        engine_stops,
+        messages_for_template,
+        rewrite_continuation,
+        thinking_kwargs,
+    )
+    from basalt_worker.engine.template_snapshot import current, refresh
+
     payload = ctx.pop.get("payload") or {}
     original = str(payload.get("prompt") or "")
     settings = ctx.settings
@@ -167,10 +184,43 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
     except (TypeError, ValueError):
         max_length_hint = 80
     default_budget = 0 if settings.worker.prompt_thinking == "off" else None
-    prepared, budget, info = prompt_adapter.prepare(
-        original, payload, max_length_hint, default_budget, adapter_set(settings)
-    )
-    mapped = {**payload, "max_length": max_length_hint}  # junk max_length never reaches the builder
+    candidates = adapter_set(settings).candidates
+    incoming = classify_incoming(original, candidates)
+    budget, why = prompt_adapter.budget_of(payload, max_length_hint, default_budget)
+    thinking = "off" if budget == 0 else "budget" if budget else "unrestricted"
+    snapshot = current(ctx.basalt)
+    if snapshot is None:
+        snapshot = await refresh(ctx.basalt)
+    client_stops = [stop for stop in (payload.get("stop_sequence") or []) if stop]
+    source = None
+    if incoming.action == "adapt" and snapshot is not None and snapshot.markers is not None:
+        source = next((table for table in candidates if table.name == incoming.source_name), None)
+    info: dict[str, Any] = {
+        "action": "passthrough",
+        "source": incoming.source_name,
+        "thinking": thinking,
+        "budget_from": why,
+    }
+    prepared = original.rstrip()
+    if source is not None and snapshot is not None and snapshot.markers is not None:
+        stops, backfill = engine_stops(client_stops, source, snapshot.markers)
+        kwargs = thinking_kwargs(budget, payload)
+        try:
+            rendered = await ctx.basalt.apply_template(
+                messages_for_template(incoming.turns), chat_template_kwargs=kwargs or None
+            )
+        except Exception as exc:  # BasaltError included: a refused render is not the requester's fault
+            message = f"job {ctx.job_id}: template render failed ({type(exc).__name__})"
+            await ctx.bus.publish(LogEvent(level="warning", message=message))
+            info["reason"] = "apply-template failed"
+            prepared = original.rstrip()
+            stops, backfill = client_stops, {}
+        else:
+            prepared = rendered
+            info["action"] = "engine"
+    else:
+        stops, backfill = client_stops, {}
+    mapped = {**payload, "max_length": max_length_hint, "stop_sequence": stops}
     seed = random.randint(1, _SEED_MAX)
     build = build_raw_request(
         mapped,
@@ -207,34 +257,61 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
         answer = strip_think(text)
         text = answer if answer else ("" if thinking_is_open(text) else text)
     if not text.strip() and finish == "stop":
-        # the first sampled token was the end-of-turn token: retry once on the fallback form
-        again = fallback_prompt(info, original, build, adapter_set(settings))
-        if again is None:
-            return await _fault(ctx, None, "empty generation", prep=info, dropped=build.dropped, start=start)
+        # the first sampled token was the end-of-turn token: retry once, never rendered again
+        if info["action"] == "engine":
+            retry_prompt, note = original.rstrip(), "with the prompt as the client wrote it"
+        else:
+            retry_prompt, note = (
+                original.rstrip() + prompt_adapter.THINK_OFF,
+                "as it came with the thinking switched off",
+            )
         await ctx.bus.publish(
-            LogEvent(level="info", message=f"job {ctx.job_id}: empty generation; retrying once {again[1]}")
+            LogEvent(level="info", message=f"job {ctx.job_id}: empty generation; retrying once {note}")
         )
+        retry_mapped = {**payload, "max_length": max_length_hint, "stop_sequence": client_stops}
         seed = random.randint(1, _SEED_MAX)
         retry_build = build_raw_request(
-            mapped,
-            prompt=again[0],
+            retry_mapped,
+            prompt=retry_prompt,
             think_budget=0,
             seed=seed,
             max_length_cap=caps.max_length,
             more_samplers=capabilities.CAPABILITIES.more_samplers,
             engine_keeps_stop=caps.engine_keeps_stop,
         )
-        retried = await _generate(ctx, retry_build, again[0], info, payload=mapped, start=start)
+        retried = await _generate(ctx, retry_build, retry_prompt, info, payload=retry_mapped, start=start)
         if isinstance(retried, Outcome):
             return retried
         text, finish = retried["text"], retried["finish"]
         if not text.strip():
             return await _fault(ctx, None, "empty generation", prep=info, dropped=build.dropped, start=start)
-
-    if not caps.engine_keeps_stop:
-        # KoboldAI semantics: the returned text WILL contain its stop sequence
-        text = backfill_stop(text, build.stops, finish)
+        stops, backfill = client_stops, {}  # the retry is the client's own text: no translation left
+        info["action"] = "passthrough"
+    markers = snapshot.markers if info["action"] == "engine" and snapshot is not None else None
+    if markers is not None and source is not None and caps.engine_keeps_stop:
+        # The engine left our stop in the text. Cut a model marker only — a stop the client
+        # wrote, on a prompt we did not rewrite, stays as the engine returned it.
+        model_stops = set(backfill)
+        model_stops.add(markers.user_start)
+        for stop in sorted((item for item in model_stops if item), key=len, reverse=True):
+            if text.endswith(stop):
+                text = text[: -len(stop)]
+                break
+    if markers is not None and source is not None:
+        text = rewrite_continuation(text, source, markers)
     text = apply_output_flags(text, payload)
+    # The engine stripped the stop (older builds). Put the client's own string back, never the
+    # model's, and only when that one stop is the only one we sent — an extra next-speaker
+    # marker makes it impossible to know which one fired. A marker already rewritten onto the
+    # end is not appended a second time.
+    if (
+        not caps.engine_keeps_stop
+        and finish == "stop"
+        and len(client_stops) == 1
+        and len(stops) == 1
+        and not text.endswith(client_stops[0])
+    ):
+        text = backfill_stop(text, client_stops, finish)
     if not text.strip():
         return await _fault(
             ctx, None, "empty generation after output flags", prep=info, dropped=build.dropped, start=start

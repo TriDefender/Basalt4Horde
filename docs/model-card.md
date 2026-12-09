@@ -190,14 +190,26 @@ rebuild (`card_builder.derive` → `Capabilities.engine_keeps_stop`).
   `not caps.engine_keeps_stop`).
 
 **What "instruct-format adaptation" means here** (`core/prompt_adapter/`): horde prompt
-jobs arrive in whatever instruct format the requester's frontend wrote. The adapter reads
-the prompt with JSON marker tables (one per format — ChatML, Llama-3, Alpaca, GLM-4, …, in
-`core/prompt_adapter/adapters/`; `settings.adapters.target` names the served format,
-default `"ChatML"`), splits it into turns (an unterminated last assistant turn is the
-prefill), and renders it again in the target format — with the model's thinking switched
-off (an empty think block) unless the request asks for thinking
-(`prepare`, `adapter.py`; budget shares per `reasoning_effort` in `EFFORT_SHARE`). The
-card's `max_length` is the cap these budgets and the raw request are clamped to
+jobs arrive in whatever instruct format the requester's frontend wrote, and the bundled
+JSON marker tables (one per format — ChatML, Llama-3, Alpaca, GLM-4, …, in
+`core/prompt_adapter/adapters/`) detect it. Unrecognized prompts, and prompts whose marker
+is only quoted inside a long plain text, are sent and returned unchanged. Chat jobs are not
+part of this path: they go to `/v1/chat/completions` and the engine applies the pack's
+template.
+
+The served format is not `settings.adapters.target` and is not guessed from the model name.
+When the engine can serve, the worker reads `model_alias` and `chat_template` from
+`GET /props` once and caches them; it fetches again only when the loaded model changes
+(switch or load), not per job and not on sleep/wake. Recognized turns are rendered by
+`POST /apply-template`, which the engine implements — the worker runs no Jinja itself.
+
+What is submitted back to the horde is a continuation, not a re-wrapped transcript: the
+client's next-speaker marker is translated to the model's marker and used as a stop, then
+cut; model markers that leak into the kept continuation are replaced with the client's
+markers (Alpaca in, Alpaca out). If `/apply-template` fails, or the template probe cannot
+find markers, the job is not rewritten into ChatML: it is generated and returned as it
+arrived. `settings.adapters.target` remains a setting, but the prompt-job path no longer
+renders with it. The card's `max_length` still caps the raw request
 (`Capabilities.max_length`).
 
 ## 9. When the card is rebuilt

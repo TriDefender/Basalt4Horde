@@ -39,6 +39,7 @@ from basalt_worker.adapters.basalt_process import (
 )
 from basalt_worker.adapters.engine_facts import EngineWatch
 from basalt_worker.config.paths import config_dir
+from basalt_worker.engine import template_snapshot
 from basalt_worker.engine.bus import EventBus
 from basalt_worker.engine.events import AlertEvent, LogEvent
 from basalt_worker.engine.ports import ENGINE_ACTIONS, EngineError
@@ -119,9 +120,9 @@ class EngineSupervisor:
         file); ``spawn`` replaces the subprocess spawner in tests; ``work_dir`` hosts the
         key file (default ``config_dir() / "engine"``); ``clock`` and ``sleep`` inject
         time so the loop, the down tracking and the restart back-off are testable.
-        ``more_samplers`` handed to the watch defaults to the managed launch flag in
-        managed mode and to ``None`` (unknown) in attached mode; ``fit_max_tokens`` is
-        handed through as given.
+        ``more_samplers`` handed to the watch is ``True`` in managed mode (the launch
+        always passes ``--more-samplers on``) and ``None`` (unknown) in attached mode;
+        ``fit_max_tokens`` is handed through as given.
         """
         self._settings = settings
         self._bus = bus
@@ -134,7 +135,8 @@ class EngineSupervisor:
         self._sleep = sleep
         managed = settings.engine.mode == "managed"
         if more_samplers is None:
-            more_samplers = settings.engine.more_samplers if managed else None
+            # A managed launch always passes --more-samplers on, whatever the setting says.
+            more_samplers = True if managed else None
         self._watch = EngineWatch(
             basalt,
             bus=bus,
@@ -158,6 +160,7 @@ class EngineSupervisor:
         self._given_up = False  # restart budget spent until an explicit launch/restart
         self._launched_at: float | None = None  # clock() of the last successful launch (the start timeout)
         self._start_alerted = False  # the current launch already raised the start-timeout alert
+        self._template_model: str | None = None  # model_id whose template snapshot was last synced
 
     # --- EnginePort views -------------------------------------------------
 
@@ -261,6 +264,7 @@ class EngineSupervisor:
         """
         with contextlib.suppress(Exception):
             await self._watch.refresh()
+            await self._sync_template()
 
     async def _control(self, call: Callable[[], Awaitable[dict[str, Any]]], action: str) -> dict[str, Any]:
         """Run one control call, translate failures, refresh the facts, return the answer."""
@@ -269,7 +273,30 @@ class EngineSupervisor:
         except BasaltError as error:
             raise _map_basalt_error(action, error) from error
         await self._watch.refresh()
+        await self._sync_template()
         return answer
+
+    async def _sync_template(self) -> None:
+        """Keep the served model's template snapshot in step with the watch (best effort).
+
+        Only a ready (or asleep) engine with a loaded model is probed, and only once per
+        ``model_id``: sleep and wake keep the id, so they never re-probe. A down or empty
+        engine drops the snapshot. Never raises and never logs the template source.
+        """
+        state = self._watch.state
+        model_id = self._watch.facts.model_id
+        if state == "down" or not model_id:
+            template_snapshot.invalidate(self._basalt)
+            self._template_model = None
+            return
+        if state not in ("ready", "asleep"):
+            return  # a load in progress must not probe
+        if model_id == self._template_model:
+            return
+        with contextlib.suppress(Exception):
+            snapshot = await template_snapshot.refresh(self._basalt)
+            if snapshot is not None:
+                self._template_model = model_id
 
     # --- run / stop ---------------------------------------------------------
 
@@ -289,6 +316,7 @@ class EngineSupervisor:
         try:
             while not self._stop_event.is_set():
                 await self._watch.refresh()
+                await self._sync_template()
                 await self._drain_output()
                 await self._supervise()
                 if self._stop_event.is_set():
@@ -516,7 +544,6 @@ class EngineSupervisor:
                 config=config,
                 url=self._settings.engine.url,
                 python=self._settings.engine.python,
-                more_samplers=self._settings.engine.more_samplers,
                 api_key=True,
                 work_dir=self._work_dir,
             )

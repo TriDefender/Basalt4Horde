@@ -133,6 +133,19 @@ def raw_bodies(value: Rig) -> list[dict[str, Any] | None]:
     return [call[2] for call in value.basalt.calls if call[1] == RAW_PATH]
 
 
+@pytest.fixture(autouse=True)
+def _pass_through_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep this file's jobs in passthrough mode: the rewriter and the template snapshot are
+    stubbed (``current()`` returns None), so no prompt is rendered with the engine's template
+    here — the bridge's own behaviour is covered by ``test_prompt_bridge.py``. Imported lazily
+    because that module imports this one's harness."""
+    from tests.integration.test_prompt_bridge import ensure_bridge_modules, no_snapshot
+
+    _, snapshot = ensure_bridge_modules(monkeypatch)
+    monkeypatch.setattr(snapshot, "current", lambda client: None)
+    monkeypatch.setattr(snapshot, "refresh", no_snapshot)
+
+
 def _unreachable_basalt() -> BasaltClient:
     """A BasaltClient whose transport always refuses the connection."""
 
@@ -187,7 +200,7 @@ async def test_happy_path_submits_exactly_id_generation_seed_and_reports_kudos()
         assert [call[1] for call in value.basalt.calls] == [RAW_PATH]
         first_body = value.basalt.calls[0][2]
         assert first_body is not None
-        assert first_body["prompt"] == PROMPT + THINK_OFF  # thinking switched off in the prompt
+        assert first_body["prompt"] == PROMPT  # passthrough: as the client wrote it, no think-off prefill
         assert [event.kind for event in value.job_events] == ["started", "submitted"]
         assert value.job_events[0].detail == "32 tokens"
         assert value.job_events[1].kudos == REWARD
@@ -213,17 +226,20 @@ async def test_single_stop_is_backfilled_when_the_engine_does_not_keep_it() -> N
         assert outcome.submit_body["generation"] == "text before END"
 
 
-async def test_stop_is_not_backfilled_when_the_engine_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_stop_the_engine_kept_is_left_in_the_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(capabilities, "CAPABILITIES", Capabilities(max_length=512, engine_keeps_stop=True))
-    payload = {"prompt": PROMPT, "max_length": 32, "stop_sequence": ["END"]}
+    payload = {"prompt": PROMPT, "max_length": 32, "stop_sequence": ["END", "STOP"]}
     async with rig(payload) as value:
-        value.basalt.raw_script.append(RawScript(pieces=["text before "], finish_reason="stop"))
+        value.basalt.raw_script.append(RawScript(pieces=["text before ", "END"], finish_reason="stop"))
         outcome = await run_prompt_job(value.ctx)
         body = value.basalt.calls[0][2]
         assert body is not None
         assert body["trim_stop"] is False
         assert outcome.submit_body is not None
-        assert outcome.submit_body["generation"] == "text before "
+        # passthrough: the engine already kept the client's stop. Do not cut it.
+        assert outcome.submit_body["generation"] == "text before END"
 
 
 async def test_prompt_overflow_faults_with_prompt_overflow_and_the_reason_on_the_wire() -> None:
@@ -268,7 +284,7 @@ async def test_top_k_refusal_retries_with_top_k_64() -> None:
         bodies = raw_bodies(value)
         assert len(bodies) == 2
         assert bodies[0] is not None
-        assert bodies[0]["top_k"] == 100
+        assert bodies[0]["top_k"] == 64  # clipped before the engine is asked; a later refusal still retries at 64
         assert bodies[1] is not None
         assert bodies[1]["top_k"] == 64
         assert outcome.state == "submitted"
@@ -367,7 +383,7 @@ async def test_thinking_budget_closes_the_block_and_submits_only_the_answer() ->
         bodies = raw_bodies(value)
         assert len(bodies) == 2
         assert bodies[0] is not None
-        assert bodies[0]["prompt"] == PROMPT  # a budget leaves the thinking on: no think-off prefill
+        assert bodies[0]["prompt"] == PROMPT  # passthrough: the prompt goes as the client wrote it
         assert bodies[1] is not None
         assert bodies[1]["prompt"] == PROMPT + "<think>reasoning " + THINK_CLOSE + "\n\n"
         assert bodies[1]["max_length"] == 62
@@ -379,7 +395,7 @@ async def test_thinking_budget_closes_the_block_and_submits_only_the_answer() ->
         assert any("thinking budget of 2 tokens reached" in event.message for event in value.log_events)
 
 
-async def test_empty_generation_retries_once_through_the_fallback() -> None:
+async def test_empty_generation_retries_once_as_the_client_wrote_it() -> None:
     async with rig({"prompt": PROMPT}) as value:
         value.basalt.raw_script.append(RawScript(pieces=[], finish_reason="stop"))
         value.basalt.raw_script.append(RawScript(pieces=["recovered"], finish_reason="stop"))
@@ -390,12 +406,14 @@ async def test_empty_generation_retries_once_through_the_fallback() -> None:
         assert outcome.submit_body["generation"] == "recovered"
         bodies = raw_bodies(value)
         assert len(bodies) == 2
-        nothink = adapter_set(Settings()).nothink
-        fallback = nothink.roles["user"]["start"] + PROMPT + nothink.roles["user"]["end"] + nothink.assistant_start
+        assert bodies[0] is not None
+        assert bodies[0]["prompt"] == PROMPT  # passthrough: live thinking, no think-off prefill
         assert bodies[1] is not None
-        assert bodies[1]["prompt"] == fallback
+        assert bodies[1]["prompt"] == PROMPT + THINK_OFF  # the retry runs with the thinking switched off
         assert outcome.submit_body["seed"] == bodies[1]["seed"]
-        assert any("retrying once as one user turn, thinking off" in event.message for event in value.log_events)
+        assert any(
+            "retrying once as it came with the thinking switched off" in event.message for event in value.log_events
+        )
 
 
 async def test_empty_generation_on_the_fallback_too_faults() -> None:
