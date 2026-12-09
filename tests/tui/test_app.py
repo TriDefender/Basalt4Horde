@@ -298,6 +298,7 @@ async def test_clicking_every_sidebar_row_switches_the_pane_and_selects_it() -> 
     app = build_app()
     async with app.run_test(size=(80, 24)) as pilot:
         assert app.current_pane == "dashboard"
+        assert plain_text(app.query_one("#nav-dashboard")) == "Dashboard"  # clickable: no key index beside the name
         for name in PANE_NAMES:
             await pilot.click(f"#nav-{name}")
             await pilot.pause()

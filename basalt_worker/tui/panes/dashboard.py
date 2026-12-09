@@ -41,6 +41,18 @@ _STOP_STATES = frozenset({"online", "starting", "draining"})
 #: Jobs shown in the recent-jobs section, newest first.
 _MAX_JOB_ROWS = 10
 
+#: The recent-jobs table. ``(heading, width, alignment)``. Widths are fixed so the header
+#: and every row share column starts; a value longer than its column is cut, and the row's
+#: own ellipsis cuts the line when the pane is narrower than the table.
+_JOB_COLUMNS: tuple[tuple[str, int, str], ...] = (
+    ("state", 9, "<"),
+    ("kind", 6, "<"),
+    ("model", 12, "<"),
+    ("duration", 8, ">"),
+    ("reward", 6, ">"),
+    ("fault", 16, "<"),
+)
+
 #: Characters allowed in a Textual DOM id (see ``textual.dom.check_identifiers``).
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -98,6 +110,20 @@ def _duration_cell(row: JobRow) -> str:
     return _MISSING if row.duration_s is None else f"{row.duration_s:.1f}s"
 
 
+def _fit(text: str, width: int, align: str) -> str:
+    """One table cell: cut to ``width`` (with an ellipsis when cut), then pad."""
+    if len(text) > width:
+        text = text[: max(0, width - 1)] + "…" if width else ""
+    return f"{text:<{width}}" if align == "<" else f"{text:>{width}}"
+
+
+def _table_line(cells: tuple[str, ...]) -> str:
+    """A header or a row, joined the way :class:`ClickableRow` joins its cells."""
+    return "  ".join(
+        _fit(cell, width, align) for cell, (_heading, width, align) in zip(cells, _JOB_COLUMNS, strict=True)
+    )
+
+
 def _pill_level(alert_level: str) -> str:
     """Map an alert level onto one of :data:`Pill.LEVELS`."""
     return {"info": "info", "warning": "warn", "error": "error"}.get(alert_level, "neutral")
@@ -146,6 +172,14 @@ class DashboardPane(Pane):
     .job-row {
         text-wrap: nowrap;
         text-overflow: ellipsis;
+    }
+    /* Same padding as ClickableRow, so the header's columns sit on the rows' columns. */
+    #jobs-header {
+        height: 1;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+        text-style: bold;
     }
     .alert-pill, .alert-dismiss {
         width: auto;
@@ -196,6 +230,13 @@ class DashboardPane(Pane):
                 yield Static(_MISSING, classes="muted", id="uptime")
                 yield Static("", classes="muted", id="worker-reason")
             yield Static("Recent jobs", classes="section-title", id="jobs-title")
+            header = Static(
+                _table_line(tuple(name for name, _width, _align in _JOB_COLUMNS)),
+                classes="muted",
+                id="jobs-header",
+            )
+            header.display = False
+            yield header
             yield Static("No jobs yet — the worker has not been given one.", classes="muted", id="jobs-empty")
             with Vertical(id="jobs-list"):
                 pass
@@ -326,6 +367,7 @@ class DashboardPane(Pane):
         )
         has_jobs = bool(rows)
         self.query_one("#jobs-title", Static).display = has_jobs
+        self.query_one("#jobs-header", Static).display = has_jobs
         self.query_one("#jobs-empty", Static).display = not has_jobs
         self.query_one("#jobs-list", Vertical).display = has_jobs
         if signature == self._jobs_signature:
@@ -364,14 +406,17 @@ class DashboardPane(Pane):
 
     @staticmethod
     def _job_cells(row: JobRow) -> tuple[str, ...]:
-        """One job row's cells: state · kind · model · duration · reward · fault reason."""
-        return (
+        """One job row's cells, padded to the table's columns so they line up under the header."""
+        values = (
             row.state,
             row.kind or _MISSING,
             row.model or _MISSING,
             _duration_cell(row),
             _number(row.reward),
             row.fault_reason or _MISSING,
+        )
+        return tuple(
+            _fit(value, width, align) for value, (_name, width, align) in zip(values, _JOB_COLUMNS, strict=True)
         )
 
     def _render_alerts(self, state: UiState) -> None:

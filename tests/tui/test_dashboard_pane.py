@@ -81,14 +81,15 @@ async def test_the_demo_session_renders_on_the_mounted_pane() -> None:
             "job-job-chat-1",
             "job-job-prompt-1",
         ]
-        assert plain_text(app.query_one("#job-job-chat-2")).split("  ") == [
-            "faulted",
-            "chat",
-            "basalt-demo",
-            "1.0s",
-            "—",
-            "generation_error",
-        ]
+        header = plain_text(app.query_one("#jobs-header"))
+        row = plain_text(app.query_one("#job-job-chat-2"))
+        assert app.query_one("#jobs-header").display is True
+        # The header and the row share column starts: a table, not a loose list.
+        assert row.index("faulted") == header.index("state")
+        assert row.index("chat") == header.index("kind")
+        assert row.index("basalt-demo") == header.index("model")
+        assert row.index("generation_error") == header.index("fault")
+        assert "1.0s" in row and "—" in row
         assert app.query_one("#alert-basalt-version", Pill).has_class("level-warn")
         assert app.query_one("#alert-horde-news", Pill).has_class("level-info")
         # Idempotent: the same state again changes nothing (no duplicated rows).
@@ -111,6 +112,7 @@ async def test_an_empty_store_shows_dashes_and_the_two_empty_lines_and_start() -
         assert plain_text(app.query_one("#jobs-empty")) == "No jobs yet — the worker has not been given one."
         assert plain_text(app.query_one("#alerts-empty")) == "No alerts."
         assert app.query_one("#jobs-title").display is False
+        assert app.query_one("#jobs-header").display is False
         assert app.query_one("#alerts-title").display is False
         assert_layout(app)
         await pilot.resize_terminal(200, 60)

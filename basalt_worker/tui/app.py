@@ -74,9 +74,6 @@ ResultT = TypeVar("ResultT")
 #: The smallest terminal the interface is laid out for; below it the overlay takes over.
 MIN_SIZE = (80, 24)
 
-#: The sidebar's key hint per pane position: ``1``…``9`` for the first nine panes, ``0`` for the tenth.
-_PANE_KEYS: tuple[str, ...] = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-
 #: The engine actions that ask before they run: the dialog title and the sentence saying what happens.
 _ENGINE_ACTION_CONFIRMATIONS: dict[str, tuple[str, str]] = {
     "stop": ("Stop the engine?", "The engine stops and stays down until it is launched again."),
@@ -399,9 +396,9 @@ class BridgeApp(App[None]):
         yield Header(id="header")
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
-                for name, key in zip(PANE_NAMES, _PANE_KEYS, strict=True):
+                for name in PANE_NAMES:
                     cls = pane_class(name)
-                    yield ClickableRow((cls.TITLE, key), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
+                    yield ClickableRow((cls.TITLE,), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
             with Vertical(id="main"):
                 pass
         yield Footer()
