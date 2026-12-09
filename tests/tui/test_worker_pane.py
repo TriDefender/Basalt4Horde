@@ -25,7 +25,7 @@ from basalt_worker.tui.messages import PaneOpen
 from basalt_worker.tui.modals import Confirm
 from basalt_worker.tui.panes.worker import WorkerPane
 from basalt_worker.tui.store import Store
-from basalt_worker.tui.widgets import HotZone, Pill
+from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, plain_text, settle
 
@@ -214,6 +214,19 @@ async def test_delete_zone_posts_worker_delete_and_the_shell_asks_for_the_name()
         assert fake.named("delete_worker") == [{"confirm_name": DEMO_WORKER_NAME}]
 
 
+async def test_delete_cancel_keeps_the_worker_and_sends_no_delete() -> None:
+    """Cancelling the shell confirmation never deletes the worker."""
+    fake = FakeSupervisor()
+    app = worker_app(demo_store(), supervisor=fake)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_worker(app, pilot)
+        await click(pilot, app, "#delete")
+        await pilot.press("escape")
+        await settle(pilot, app)
+        assert not isinstance(app.screen, Confirm)
+        assert fake.named("delete_worker") == []
+
+
 async def test_start_is_reachable_by_keyboard_only() -> None:
     """Tab until the start zone holds focus, then enter: ``start_worker`` runs."""
     fake = FakeSupervisor()
@@ -332,6 +345,67 @@ async def test_blocked_state_carries_the_error_level_and_the_reason() -> None:
         assert plain_text(pill) == "blocked"
         assert pill.has_class("level-error")
         assert plain_text(pane.query_one("#state-reason", Static)) == "held by the moderators"
+
+
+async def test_stale_horde_record_is_marked_without_erasing_last_known_data() -> None:
+    """A failed poll marks retained record data stale rather than presenting it as current."""
+    store = demo_store()
+    store.state.horde_stale = True
+    app = worker_app(store)
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await open_worker(app, pilot)
+        assert pane.query_one("#worker-stale", Static).display
+        assert plain_text(pane.query_one("#record-id", Static)) == "id  worker-demo"
+        store.state.horde_stale = False
+        pane.render_state(store.state)
+        assert not pane.query_one("#worker-stale", Static).display
+
+
+async def test_error_and_long_record_values_are_visible_without_markup_interpretation() -> None:
+    """The error reason survives rendering and long untrusted record values remain literal."""
+    store = build_store(WorkerEvent(state="error", detail="request failed " + "x" * 300))
+    store.apply(HordeEvent(kind="worker", payload={"id": "worker-long", "name": "[b]" + "n" * 300 + "[/b]"}))
+    app = worker_app(store)
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await open_worker(app, pilot)
+        assert plain_text(pane.query_one("#state-reason", Static)).startswith("request failed ")
+        assert "[b]" + "n" * 300 + "[/b]" in pane.query_one("#name", Input).value
+        assert pane.query_one("#state-reason", Static).region.width > 0
+
+
+async def test_all_workers_selects_for_inspection_but_actions_still_target_configured_worker() -> None:
+    """Selecting an account worker changes inspection only, never the active-worker action target."""
+    fake = FakeSupervisor()
+    store = demo_store()
+    store.set_workers(
+        [
+            {"id": "worker-demo", "name": DEMO_WORKER_NAME, "online": True, "models": ["basalt-demo"]},
+            {
+                "id": "other-worker",
+                "name": "other-worker",
+                "online": False,
+                "models": ["other-model"],
+                "info": "other account worker",
+            },
+        ]
+    )
+    app = worker_app(store, supervisor=fake)
+    async with app.run_test(size=(200, 60)) as pilot:
+        pane = await open_worker(app, pilot)
+        await pilot.pause()
+        await pilot.pause()
+        other_row = pane.query_one("#worker-row-other-worker", ClickableRow)
+        other_row.scroll_visible(animate=False)
+        other_row.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert other_row.has_class("selected")
+        assert "Selected record (inspection only): other-worker" in plain_text(
+            pane.query_one("#all-worker-detail", Static)
+        )
+        await click(pilot, app, "#maintenance-on")
+        await confirm(pilot, app)
+        assert fake.named("set_maintenance") == [{"on": True, "message": ""}]
 
 
 async def test_unconfigured_shows_empty_facts_and_the_empty_sentences() -> None:

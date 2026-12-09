@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.markup import escape
@@ -29,7 +30,7 @@ from basalt_worker.tui.messages import (
 )
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
-from basalt_worker.tui.widgets import HotZone, Pill
+from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 
 __all__ = ["WorkerPane"]
 
@@ -59,6 +60,7 @@ _RECORD_FIELDS: tuple[tuple[str, str, str], ...] = (
 
 #: The edit-info inputs: ``(input id, the field's name in the horde's Worker schema)``.
 _INFO_FIELDS: tuple[tuple[str, str], ...] = (("#info", "info"), ("#name", "name"), ("#team", "team"))
+_WORKER_ROW_PREFIX = "worker-row-"
 
 
 def _record_value(value: Any) -> str:
@@ -160,6 +162,8 @@ class WorkerPane(Pane):
         self._state: UiState | None = None
         self._record_seen = False
         self._message_slots: list[Static] = []
+        self._selected_worker_id: str | None = None
+        self._workers_signature: tuple[tuple[str, tuple[str, ...]], ...] | None = None
 
     # --- composition ---------------------------------------------------------------
 
@@ -169,6 +173,11 @@ class WorkerPane(Pane):
             with Horizontal(classes="row", id="state-row"):
                 yield Pill("", "muted", id="state")
                 yield Static("", classes="muted", id="state-reason")
+            stale = Static(
+                "Horde data may be out of date; showing the last known record.", id="worker-stale", classes="muted"
+            )
+            stale.display = False
+            yield stale
             yield Static("", id="fact-name")
             yield Static("", id="fact-model")
             yield Static("", id="fact-threads")
@@ -206,6 +215,22 @@ class WorkerPane(Pane):
             yield Static("No messages.", id="messages-empty", classes="muted")
             with Vertical(id="messages-list"):
                 pass
+            yield Static("Your workers", classes="section-title", id="all-workers-title")
+            yield Static(
+                "Select a row to inspect it. Controls above always manage the configured worker.",
+                id="all-workers-note",
+                classes="muted",
+            )
+            yield Static(
+                "No workers loaded; refresh the Horde pane to fetch this key's workers.",
+                id="all-workers-empty",
+                classes="muted",
+            )
+            with Vertical(id="all-workers-list"):
+                pass
+            selected = Static("", id="all-worker-detail")
+            selected.display = False
+            yield selected
             yield Static("Remove", classes="section-title", id="remove-title")
             yield Static(_REMOVE_TEXT, id="remove-text")
             yield HotZone("Delete worker…", id="delete", message=self._delete_message)
@@ -234,6 +259,7 @@ class WorkerPane(Pane):
         worker_state = state.worker_state
         self.query_one("#state", Pill).set(worker_state, worker_pill_level(worker_state))
         self.query_one("#state-reason", Static).update(escape(self._reason_text(state)))
+        self.query_one("#worker-stale", Static).display = state.horde_stale
         self._set_fact("#fact-name", "name", self._worker_name() or "—")
         self._set_fact("#fact-model", "models", self._models_text(state.card))
         self._set_fact("#fact-threads", "threads", self._threads_text(state.card))
@@ -243,6 +269,99 @@ class WorkerPane(Pane):
         self._prefill_from_record(state.worker_record)
         self._update_controls(state)
         self._render_messages(state.messages)
+        self._render_workers(state)
+
+    def _workers(self, state: UiState) -> list[dict[str, Any]]:
+        """Return well-formed worker rows from the key-scoped Horde worker snapshot."""
+        return [worker for worker in state.workers if isinstance(worker, dict)]
+
+    def _worker_id(self, worker: dict[str, Any]) -> str:
+        """Return a stable local row id, preferring the Horde id and falling back to its name."""
+        value = str(worker.get("id") or worker.get("name") or "unknown")
+        safe_value = "".join(char if char.isalnum() or char in "-_" else "-" for char in value)
+        return _WORKER_ROW_PREFIX + safe_value
+
+    def _worker_cells(self, worker: dict[str, Any]) -> tuple[str, ...]:
+        """Summarize one key-owned worker without exposing horde-wide figures."""
+        online = worker.get("online")
+        status = "online" if online is True else "offline" if online is False else "unknown"
+        models = worker.get("models")
+        model_names = ", ".join(str(item) for item in models) if isinstance(models, list) else "—"
+        return (str(worker.get("name") or "—"), status, model_names, str(worker.get("threads") or "—"))
+
+    def _render_workers(self, state: UiState) -> None:
+        """Render the account's workers as an inspection list, never an action target."""
+        workers = self._workers(state)
+        ids = [self._worker_id(worker) for worker in workers]
+        if self._selected_worker_id not in ids:
+            active_record = state.worker_record
+            active_id = (
+                str(active_record.get("id")) if isinstance(active_record, dict) and active_record.get("id") else ""
+            )
+            active_name = self._worker_name()
+            self._selected_worker_id = next(
+                (
+                    row_id
+                    for worker, row_id in zip(workers, ids, strict=True)
+                    if (active_id and str(worker.get("id")) == active_id)
+                    or (not active_id and worker.get("name") == active_name)
+                ),
+                ids[0] if ids else None,
+            )
+        rows_signature = tuple(
+            (row_id, self._worker_cells(worker)) for worker, row_id in zip(workers, ids, strict=True)
+        )
+        self.query_one("#all-workers-empty", Static).display = not workers
+        self.query_one("#all-workers-note", Static).display = bool(workers)
+        if rows_signature != self._workers_signature:
+            self._workers_signature = rows_signature
+            rows = [
+                ClickableRow(self._worker_cells(worker), id=row_id) for worker, row_id in zip(workers, ids, strict=True)
+            ]
+            for row in rows:
+                row.set_selected(row.id == self._selected_worker_id)
+            self._rebuild_worker_rows(rows)
+        else:
+            for row in self.query_one("#all-workers-list", Vertical).children:
+                if isinstance(row, ClickableRow):
+                    row.set_selected(row.id == self._selected_worker_id)
+        selected = next(
+            (worker for worker, row_id in zip(workers, ids, strict=True) if row_id == self._selected_worker_id),
+            None,
+        )
+        detail = self.query_one("#all-worker-detail", Static)
+        detail.display = selected is not None
+        if selected is not None:
+            detail.update(escape(self._worker_detail(selected)))
+
+    def _worker_detail(self, worker: dict[str, Any]) -> str:
+        """Show inspectable fields for the selected record, clearly labeled by its name."""
+        label = str(worker.get("name") or worker.get("id") or "worker")
+        return escape(
+            f"Selected record (inspection only): {label}\n"
+            f"id  {_record_value(worker.get('id'))}\n"
+            f"online  {_record_value(worker.get('online'))}\n"
+            f"maintenance  {_record_value(worker.get('maintenance_mode'))}\n"
+            f"trusted  {_record_value(worker.get('trusted'))}\n"
+            f"team  {_RECORD_FORMATTERS['team'](worker.get('team'))}\n"
+            f"info  {_record_value(worker.get('info'))}"
+        )
+
+    @work(exclusive=True, group="worker-table")
+    async def _rebuild_worker_rows(self, rows: list[ClickableRow]) -> None:
+        """Replace the key-owned worker rows without colliding with rows being unmounted."""
+        listing = self.query_one("#all-workers-list", Vertical)
+        await listing.remove_children()
+        if rows:
+            await listing.mount(*rows)
+
+    def on_hot_zone_selected(self, event: HotZone.Selected) -> None:
+        """Select a table row for inspection only; all controls remain bound to this session."""
+        row_id = event.hot_zone.id or ""
+        if not row_id.startswith(_WORKER_ROW_PREFIX) or self._state is None:
+            return
+        self._selected_worker_id = row_id
+        self._render_workers(self._state)
 
     def _set_fact(self, widget_id: str, label: str, value: str) -> None:
         """One fact line: the label, two spaces, the value (all escaped)."""
