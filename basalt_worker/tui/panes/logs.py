@@ -12,6 +12,7 @@ from pathlib import Path
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal
+from textual.events import Resize
 from textual.widgets import Checkbox, Input, RichLog, Static
 
 from basalt_worker.logsink import redact
@@ -27,6 +28,11 @@ _LEVELS = ("debug", "info", "warning", "error")
 _DEFAULT_LEVEL_INDEX = 1
 #: At most this many lines are rendered per (re)build.
 _MAX_RENDER = 2000
+
+#: The RichLog wraps a line only down to its ``min_width``. Its default, 78, keeps every
+#: shorter line on one row whatever the pane's width — in the 56-column main area of an
+#: 80×24 terminal the log would scroll sideways instead of wrapping.
+_WRAP_MIN_WIDTH = 0
 
 
 class LogsPane(Pane):
@@ -66,6 +72,7 @@ class LogsPane(Pane):
         self._autoscroll = True
         self._state: UiState | None = None
         self._last_shown: object | None = None  # the newest LogEvent consumed from state.logs
+        self._log_width = 0  # the pane's width the view was last written for; 0 before the first layout
 
     # --- composition ---------------------------------------------------------------
 
@@ -76,13 +83,28 @@ class LogsPane(Pane):
             yield Input(placeholder="filter…", id="filter")
             yield Checkbox("Follow", value=True, id="autoscroll")
         yield Static(self._hint_text(), id="log-hint", classes="muted")
-        yield RichLog(wrap=True, highlight=False, id="log", classes="grow")
+        yield RichLog(wrap=True, highlight=False, min_width=_WRAP_MIN_WIDTH, id="log", classes="grow")
 
     def _hint_text(self) -> str:
         """The hint line: the log file's path, or the no-file sentence."""
         if self.log_path is None:
             return "No log file in this session"
         return f"Log file: {self.log_path}"
+
+    def on_resize(self, event: Resize) -> None:
+        """Rewrite the view when the pane got wider or narrower.
+
+        A RichLog wraps each line as it is written, at the width it has at that moment:
+        after a resize, the lines written before it would keep their old breaks and run past
+        the edge. The first size is left to the RichLog itself — it holds the lines written
+        before it was laid out and wraps them once it knows its width.
+        """
+        width = event.size.width
+        if not width:
+            return
+        if self._log_width and width != self._log_width:
+            self._rebuild()
+        self._log_width = width
 
     # --- state ---------------------------------------------------------------------
 

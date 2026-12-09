@@ -82,6 +82,16 @@ class PaneApp(App[None]):
         self.selected.append(event)
 
 
+class NarrowLogApp(PaneApp):
+    """The Log pane in a 40-column main area: a long line has to wrap."""
+
+    CSS = """
+    #main {
+        width: 40;
+    }
+    """
+
+
 def plain(widget: Static) -> str:
     """The widget's rendered plain text (styles stripped)."""
     return visualize(widget, widget.render()).plain
@@ -319,6 +329,58 @@ async def test_logs_pane_posts_no_bridge_message() -> None:
         await pilot.click("#autoscroll")
         await pilot.pause()
         assert app.bridge == []  # widget-local Selected bubbles, but no BridgeMessage is posted
+
+
+#: A line far wider than any pane: thirty words after the level.
+LONG_WORDS = " ".join(["word"] * 30 + ["end"])
+
+
+def log_words(app: PaneApp) -> list[str]:
+    """Every word the log shows, its wrapped lines joined."""
+    return " ".join(line.strip() for line in log_lines(app)).split()
+
+
+async def test_logs_a_line_wider_than_the_pane_wraps_and_never_scrolls_sideways() -> None:
+    """A long line wraps at the log's own width: every word shows once, nothing scrolls sideways.
+
+    A RichLog wraps only down to its ``min_width`` — 78 by default, so in a narrow pane a
+    line of sixty cells stayed on one row and ran past the edge behind a scrollbar.
+    """
+    app = NarrowLogApp("logs")
+    async with app.run_test(size=(80, 24)) as pilot:
+        store = Store()
+        store.apply(LogEvent(level="info", message=LONG_WORDS))
+        app.pane.render_state(store.state)
+        await pilot.pause()
+        await pilot.pause()
+        log = app.pane.query_one("#log", RichLog)
+        assert log.show_horizontal_scrollbar is False
+        assert all(strip.cell_length <= log.scrollable_content_region.width for strip in log.lines)
+        assert log_words(app) == ["INFO", *(["word"] * 30), "end"]
+
+
+async def test_logs_rewraps_when_the_pane_gets_narrower() -> None:
+    """Lines written while the pane was wide are rewritten at the new width: none is cut or doubled.
+
+    A RichLog wraps a line as it is written; after a resize it keeps the old breaks unless
+    the view is written again.
+    """
+    app = PaneApp("logs")
+    async with app.run_test(size=(100, 24)) as pilot:
+        store = Store()
+        store.apply(LogEvent(level="info", message=LONG_WORDS))
+        app.pane.render_state(store.state)
+        await pilot.pause()
+        await pilot.pause()
+        wide = len(log_lines(app))
+        await pilot.resize_terminal(50, 24)
+        await pilot.pause()
+        await pilot.pause()
+        log = app.pane.query_one("#log", RichLog)
+        assert len(log_lines(app)) > wide, "a narrower pane takes more wrapped lines"
+        assert log.show_horizontal_scrollbar is False
+        assert all(strip.cell_length <= log.scrollable_content_region.width for strip in log.lines)
+        assert log_words(app) == ["INFO", *(["word"] * 30), "end"]
 
 
 # --------------------------------------------------------------------------- #
