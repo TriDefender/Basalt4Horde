@@ -8,11 +8,13 @@ remote Horde administration console.
 ## Current scope
 
 The worker runtime, job translation, model-card derivation, local Basalt config
-editing and text job lifecycle are implemented. The Engine status/control pane
-and Settings pane are placeholders; do not rely on them to launch, stop, load,
-sleep or otherwise manage an engine. There is no first-run wizard or remote
-worker management. The program does not manage other workers: records for those
-workers are read-only. Configure the actual settings/key file as described below.
+editing and text job lifecycle are implemented. The Engine pane reports observed
+health, model/status, serving slots, load progress and sanitized managed launch
+arguments. Managed mode offers launch/stop/restart; attached mode offers
+reachable HTTP controls such as model switch/load/unload/sleep/wake, but does not
+own or launch/stop the external process. Settings includes credential-validated
+first-run setup and editable runtime settings. Worker administration is
+local-worker-only: other worker records remain read-only.
 
 Production Horde behavior, GPU execution, and the current deployed Horde
 validated-backend allowlist have not been verified. The worker's honest wire
@@ -45,9 +47,41 @@ $python = (uv run python -c "import sys; print(sys.executable)")
 The script requires native Windows Python with PyInstaller installed, builds
 `dist\basalt-worker.exe`, then checks its version/help and isolated screenshot
 output. Optional `-Python`, `-Dist`, and `-Work` parameters select the Python
-executable and output/work directories. This invocation is conditional on those
-packaging files being present; it is not evidence that a native build or
-acceptance has completed.
+executable and output/work directories.
+
+The verified final prototype binary is `dist\prototype-final\basalt-worker.exe`.
+From the repository root in PowerShell, launch it with:
+
+```powershell
+& .\dist\prototype-final\basalt-worker.exe
+```
+
+Its matching `dist\prototype-final\build-receipt.json` records SHA-256
+`1ec445a45b47ebe7fb8eaff9479e2bfd6eaeaf31fe6457e477cf3aa5f428c205`.
+This is the prototype build with the functional Engine and Settings panes.
+Other build outputs, including the earlier `dist\basalt-worker.exe` documented
+in older verification evidence, are different binaries and do not establish
+those panes' presence.
+
+### Windows source run
+
+Obtain the current project checkout, install [uv](https://docs.astral.sh/uv/),
+then from PowerShell in the project directory run:
+
+```powershell
+uv sync
+uv run python -m basalt_worker
+```
+
+The worker starts once the local engine and Horde are ready. Use the Engine pane
+to inspect/manage the engine according to its mode, and Settings to configure
+connection and runtime values. With no resolved Horde key, the app opens
+Settings; enter the key and select **Validate & save**. Validation checks the
+account at the selected Horde URL before saving the credential and installing
+it in the current runtime. Then use **Save settings** to persist edited
+connection/engine settings. This source-run instruction is not a claim that the
+current source differs from historical build outputs; the final prototype
+executable above is the one identified as containing these panes.
 
 ## Configuration and credentials
 
@@ -82,8 +116,8 @@ run, deliberately configure a real key only after reviewing the separate
 
 The Horde URL, worker name, engine mode/binary/URL/config and model directories
 are settings rather than machine-specific paths. Read
-[`docs/engine-management.md`](docs/engine-management.md) for what is currently
-usable and what remains a placeholder.
+[`docs/engine-management.md`](docs/engine-management.md) for mode-specific
+controls and limitations.
 
 ## Documents
 

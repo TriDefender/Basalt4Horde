@@ -34,20 +34,33 @@ completed owner acceptance.
    The optional Basalt key is `basalt_api_key` / `BASALT_API_KEY`.
 3. Start and verify Basalt independently. Confirm its local URL, loaded model,
    context and serving concurrency using Basalt's own supported interface.
-4. Configure the worker settings file for that URL, worker name, desired text
-   job types and conservative context/length values. Do not assume the Settings
-   or Engine status/control panes can perform setup: both are placeholders.
-5. Check that the local worker record is the only one you intend to operate.
+4. Configure the worker with Settings (Horde URL and worker name) and the
+   Engine pane (mode, engine URL; managed binary/config as needed). The Engine
+   pane displays observed model/status and serving slots; in managed mode it
+   offers launch/stop/restart, while attached mode cannot launch or stop the
+   external process. The Model card pane shows the resulting advertised values.
+5. Check that the configured local worker is the only one you intend to operate.
    Other records for the account are read-only. The local configured worker can
-   accept jobs as soon as the app starts; there is no first-run wizard.
+   accept jobs as soon as the engine and Horde are ready.
+
+If the Horde key is missing, the app opens Settings. Enter the key and choose
+**Validate & save**; the app checks the account at the selected Horde URL before
+persisting it, then installs it in the runtime and arms the worker to start when
+ready. Press **Save settings** separately to persist edited URL, worker and
+engine settings. If no key prompt appears, check whether a secrets file or non-empty
+`HORDE_API_KEY` already supplied one. Focused fake-transport CLI integration
+tests pass, but this flow has not been exercised with a live key or an
+interactive native terminal.
 
 ## Observe (minutes 10–20)
 
-Run `uv run python -m basalt_worker` from the project directory. Observe the
+From the repository root in PowerShell, run
+`& .\dist\prototype-final\basalt-worker.exe` (or use
+`uv run python -m basalt_worker` from the source checkout). Observe the
 Dashboard, Jobs and Log panes. Verify the configured engine is ready and the
 worker's advertised model/context/threads make sense before allowing it to run.
-If these are wrong, stop the worker and correct the actual settings/engine
-configuration; do not rely on placeholder controls.
+If these are wrong, stop the worker, correct Settings or the engine config, and
+refresh/recheck before allowing work.
 
 The pop loop asks for text work only, and issues no more than one pop per poll
 interval while a runner is available. An empty pop is normal. Record skipped

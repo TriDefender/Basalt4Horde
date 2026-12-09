@@ -5,7 +5,11 @@ to the [AI Horde](https://aihorde.net) as a **text worker**: it asks the horde f
 runs them on the engine, and submits the results, while a terminal interface shows what is
 going on and lets one person run the whole thing with the mouse.
 
-**Current boundaries:** Engine status/control and Settings panes are placeholders. There is no first-run wizard or remote worker administration. The configured local worker is the only managed record; other worker records are read-only. Production Horde deployment and GPU behavior are unverified.
+**Current boundaries:** Engine status/control and Settings panes provide the
+operator controls described here and in the engine-management reference;
+first-run key validation is part of Settings. The configured local worker is
+the only managed record; other worker records are read-only. Production Horde
+deployment and GPU behavior are unverified.
 
 This document explains how the program is put together and why. Each section names the code
 that implements it; the rules themselves are in [horde-protocol.md](horde-protocol.md),

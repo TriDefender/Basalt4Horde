@@ -6,7 +6,10 @@ rather than of this worker is marked **"as of the swagger snapshot in docs/"** â
 what the snapshot in `docs/horde-swagger.json` (AI Horde API 2.6) states; behaviour of the
 live `aihorde.net` service is not verified here.
 
-This is a protocol reference, not a claim that every operation is exposed in the current UI. There is no first-run wizard or remote worker administration; only the configured local worker is in scope and other worker records are read-only.
+This is a protocol reference, not a claim that every endpoint is exposed in the
+UI. Settings validates a missing Horde credential against the selected URL
+before saving it; worker administration remains limited to the configured
+local worker, and other worker records are read-only.
 
 All endpoint paths below are prefixed by the configured horde URL
 (`horde.url`, default `https://aihorde.net`, `basalt_worker/config/settings.py` â†’

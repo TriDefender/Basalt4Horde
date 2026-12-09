@@ -1,6 +1,12 @@
 # Engine configuration and engine-management status
 
-Reference for implemented engine configuration and intended management behavior. The Engine status/control pane is a placeholder: do not rely on it to launch, stop, load, sleep, wake, or otherwise manage an engine. Mock-engine tests do not verify production GPU behavior. Production engine behavior remains unverified.
+Reference for engine configuration and the implemented Engine pane. The pane
+shows observed engine health, version, model list and selected model status,
+serving-slot records (or aggregate serving count), load progress, recent engine
+log lines, and a sanitized managed launch command. Managed mode exposes
+launch/stop/restart; attached mode exposes HTTP controls against the configured
+URL but cannot own, launch or stop the external process. The UI contract has
+focused fake-supervisor tests; live GPU/model behavior remains unverified.
 
 ## Contents
 
