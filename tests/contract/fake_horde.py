@@ -36,6 +36,7 @@ class FakeHorde:
         self.pops: list[dict[str, Any]] = []
         self.skipped: dict[str, int] = {}
         self.messages: list[dict[str, Any]] = []
+        self.down = False  # True: every connection is refused, as when the horde is unreachable
         self.maintenance = False
         self.flagged = False
         self.next_pop_error: tuple[int, dict[str, Any]] | None = None
@@ -87,6 +88,8 @@ class FakeHorde:
         """Route one request; every call is logged as (method, path, api key)."""
         api_key = request.headers.get("apikey")
         self.calls.append((request.method, request.url.path, api_key))
+        if self.down:
+            raise httpx.ConnectError("horde unreachable", request=request)
         method, path = request.method, request.url.path
         if path == _POP and method == "POST":
             return self._pop(request, api_key)

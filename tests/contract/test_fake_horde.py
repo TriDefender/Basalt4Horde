@@ -344,3 +344,18 @@ async def test_call_log_records_method_path_and_key() -> None:
         ("POST", POP_PATH, FAKE_KEY),
         ("GET", "/api/v2/status/heartbeat", FAKE_KEY),
     ]
+
+
+async def test_down_refuses_every_connection_until_the_horde_is_back() -> None:
+    """``down`` models an unreachable horde: every call is a transport failure, logged, until cleared."""
+    fake = FakeHorde()
+    async with fake.client() as client:
+        fake.down = True
+        with pytest.raises(HordeError) as excinfo:
+            await client.find_user()
+        with pytest.raises(HordeError):
+            await client.pop({"name": "bridge"})
+        assert (excinfo.value.status, excinfo.value.rc) == (0, None)
+        fake.down = False
+        assert (await client.find_user())["username"] == "fake-owner"
+    assert fake.calls[-1] == ("GET", "/api/v2/find_user", FAKE_KEY)

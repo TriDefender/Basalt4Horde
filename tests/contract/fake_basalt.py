@@ -75,6 +75,7 @@ class FakeBasalt:
         self.log_lines: list[str] = []
         # (method, path-with-query, json body or None, Authorization value or None)
         self.calls: list[tuple[str, str, dict[str, Any] | None, str | None]] = []
+        self.down = False  # True: every connection is refused, as when the engine is not running
 
     # --- plumbing -------------------------------------------------------
 
@@ -93,6 +94,8 @@ class FakeBasalt:
         """Route one request; record it before any check so tests can inspect 4xx calls."""
         body = self._parse_body(request)
         self.calls.append((request.method, request.url.raw_path.decode(), body, request.headers.get("Authorization")))
+        if self.down:
+            raise httpx.ConnectError("engine unreachable", request=request)
         path = request.url.path
         if path == "/health":
             return self._health()

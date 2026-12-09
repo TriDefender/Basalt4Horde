@@ -9,7 +9,9 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 
+from basalt_worker.adapters.basalt_client import BasaltError
 from tests.contract.fake_basalt import ChatScript, FakeBasalt, RawScript
 
 KEY = "fake-basalt-key"
@@ -227,3 +229,17 @@ async def test_client_helper_is_bound_to_the_fake() -> None:
     async with fake.client() as basalt:
         assert await basalt.version() == fake.version
     assert fake.calls == [("GET", "/api/extra/version", None, f"Bearer {KEY}")]
+
+
+async def test_down_refuses_every_connection_until_the_engine_is_back() -> None:
+    """``down`` models an engine that is not running: every route is a transport failure until cleared."""
+    fake = FakeBasalt(api_key=KEY)
+    async with fake.client() as basalt:
+        fake.down = True
+        with pytest.raises(BasaltError) as excinfo:
+            await basalt.health()
+        with pytest.raises(BasaltError):
+            await basalt.version()
+        assert (excinfo.value.status, excinfo.value.kind) == (0, "transport")
+        fake.down = False
+        assert isinstance(await basalt.health(), dict)
