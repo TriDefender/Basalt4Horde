@@ -24,7 +24,7 @@ from basalt_worker.engine.events import (
     StatsEvent,
 )
 from basalt_worker.engine.ports import WorkerRefused
-from basalt_worker.runtime import build_runtime, config_fit_max_tokens, run_runtime
+from basalt_worker.runtime import Runtime, build_runtime, config_fit_max_tokens, run_runtime
 from tests.contract.fake_basalt import ChatScript, FakeBasalt, RawScript
 from tests.contract.fake_horde import FakeHorde
 
@@ -208,6 +208,44 @@ async def test_a_second_instance_on_the_same_directory_is_read_only(tmp_path: Pa
         await first.basalt.aclose()
         await second.horde.aclose()
         await second.basalt.aclose()
+    assert first.lock is not None
+    first.lock.release()
+
+
+async def test_a_read_only_second_instance_never_launches_an_engine(tmp_path: Path) -> None:
+    horde = FakeHorde()
+    binary, config = tmp_path / "basalt.exe", tmp_path / "engine.json"
+    binary.write_bytes(b"")
+    config.write_text("{}", encoding="utf-8")
+
+    def managed_runtime(spawn: SpawnRecorder) -> Runtime:
+        return build_runtime(
+            Settings(
+                engine=EngineSettings(mode="managed", url=ENGINE_URL, binary=str(binary), active_config=str(config))
+            ),
+            horde_key=None,
+            horde_transport=horde.transport,
+            basalt_transport=FakeBasalt().transport,
+            lock_path=tmp_path / "lock",
+            engine_work_dir=tmp_path / "engine",
+            spawn=spawn,
+            engine_interval_s=0.05,
+        )
+
+    first_spawner, second_spawner = SpawnRecorder(), SpawnRecorder()
+    first, second = managed_runtime(first_spawner), managed_runtime(second_spawner)
+    assert first.owns_instance and not second.owns_instance
+    run = asyncio.create_task(run_runtime(second))
+    try:
+        await asyncio.sleep(0.5)  # plenty of engine-loop iterations
+        assert second.engine.managed is True  # still a managed engine …
+    finally:
+        await second.worker.request_exit()
+        await asyncio.wait_for(run, 15)
+        await first.horde.aclose()
+        await first.basalt.aclose()
+    assert second_spawner.handles == []  # … that the instance not owning the worker never launched
+    assert first_spawner.handles == []  # (nor did the first: its loops were never run)
     assert first.lock is not None
     first.lock.release()
 

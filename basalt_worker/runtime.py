@@ -98,11 +98,16 @@ def build_runtime(
     ``horde_key`` None leaves the worker unconfigured (no pop, no horde monitor). In managed
     mode the engine runs with ``basalt_key``, or with a key generated for this launch when
     none was given. The single-instance lock is taken at ``lock_path`` (default: the config
-    directory's); a second instance on the same directory builds read-only. The transports,
+    directory's); a second instance on the same directory builds read-only — it may not run
+    the worker, and in managed mode its engine loop never launches an engine. The transports,
     the spawner, the work directory, the clock and the sleep are seams for tests.
     """
     bus = EventBus()
     managed = settings.engine.mode == "managed"
+    lock = instance_lock.acquire(lock_path if lock_path is not None else paths.lock_path(paths.config_dir()))
+    if lock is None and managed:
+        # A second instance never owns an engine: its loop must not launch one beside the first's.
+        settings = settings.model_copy(update={"engine": settings.engine.model_copy(update={"auto_restart": False})})
     engine_key = (basalt_key or secrets.token_urlsafe(32)) if managed else basalt_key
     basalt = BasaltClient(settings.engine.url, api_key=engine_key, transport=basalt_transport)
     active = settings.engine.active_config
@@ -121,7 +126,6 @@ def build_runtime(
     )
     horde = HordeClient(settings.horde.url, horde_key or "", transport=horde_transport)
     monitor = HordeMonitor(horde=horde, settings=settings, bus=bus, clock=clock, sleep=sleep)
-    lock = instance_lock.acquire(lock_path if lock_path is not None else paths.lock_path(paths.config_dir()))
     worker = WorkerSupervisor(
         settings=settings,
         bus=bus,
