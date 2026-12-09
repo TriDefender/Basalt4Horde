@@ -1,0 +1,18 @@
+{
+  "name": "Granite-4",
+  "roles": {
+    "system": {
+      "start": "<|start_of_role|>system<|end_of_role|>",
+      "end": "<|end_of_text|>\n"
+    },
+    "user": {
+      "start": "<|start_of_role|>user<|end_of_role|>",
+      "end": "<|end_of_text|>\n"
+    },
+    "assistant": {
+      "start": "<|start_of_role|>assistant<|end_of_role|>",
+      "end": "<|end_of_text|>\n"
+    }
+  },
+  "assistant_generation": ""
+}

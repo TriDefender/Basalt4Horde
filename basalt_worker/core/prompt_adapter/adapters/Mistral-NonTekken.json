@@ -1,0 +1,18 @@
+{
+  "name": "Mistral-NonTekken",
+  "roles": {
+    "system": {
+      "start": "[INST] ",
+      "end": ""
+    },
+    "user": {
+      "start": "[INST] ",
+      "end": ""
+    },
+    "assistant": {
+      "start": "[/INST] ",
+      "end": "</s>"
+    }
+  },
+  "assistant_generation": "[/INST]"
+}

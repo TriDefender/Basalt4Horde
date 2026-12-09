@@ -1,0 +1,18 @@
+{
+  "name": "Metharme",
+  "roles": {
+    "system": {
+      "start": "<|system|>",
+      "end": ""
+    },
+    "user": {
+      "start": "<|user|>",
+      "end": ""
+    },
+    "assistant": {
+      "start": "<|model|>",
+      "end": ""
+    }
+  },
+  "assistant_generation": ""
+}

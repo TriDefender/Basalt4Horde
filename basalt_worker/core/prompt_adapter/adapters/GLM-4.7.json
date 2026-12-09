@@ -1,0 +1,20 @@
+{
+  "name": "GLM-4.7",
+  "roles": {
+    "system": {
+      "start": "<|system|>\n",
+      "end": ""
+    },
+    "user": {
+      "start": "<|user|>\n",
+      "end": ""
+    },
+    "assistant": {
+      "start": "<|assistant|>\n<think>",
+      "end": ""
+    }
+  },
+  "assistant_generation": "",
+  "nothink_assistant_start": "<|assistant|></think>",
+  "nothink_user_end": "/nothink"
+}

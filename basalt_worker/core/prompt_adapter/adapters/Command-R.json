@@ -1,0 +1,18 @@
+{
+  "name": "Command-R",
+  "roles": {
+    "system": {
+      "start": "<|START_OF_TURN_TOKEN|><|SYSTEM_TOKEN|>",
+      "end": "<|END_OF_TURN_TOKEN|>"
+    },
+    "user": {
+      "start": "<|START_OF_TURN_TOKEN|><|USER_TOKEN|>",
+      "end": "<|END_OF_TURN_TOKEN|>"
+    },
+    "assistant": {
+      "start": "<|START_OF_TURN_TOKEN|><|CHATBOT_TOKEN|>",
+      "end": "<|END_OF_TURN_TOKEN|>"
+    }
+  },
+  "assistant_generation": ""
+}

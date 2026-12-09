@@ -1,0 +1,18 @@
+{
+  "name": "Gemma-4-E2B-E4B",
+  "roles": {
+    "system": {
+      "start": "<|turn>system\n",
+      "end": "<turn|>\n"
+    },
+    "user": {
+      "start": "<|turn>user\n",
+      "end": "<turn|>\n"
+    },
+    "assistant": {
+      "start": "<|turn>model\n",
+      "end": "<turn|>\n"
+    }
+  },
+  "assistant_generation": ""
+}

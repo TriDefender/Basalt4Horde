@@ -1,0 +1,18 @@
+{
+  "name": "RWKV-World",
+  "roles": {
+    "system": {
+      "start": "",
+      "end": "\n\n"
+    },
+    "user": {
+      "start": "User: ",
+      "end": "\n\n"
+    },
+    "assistant": {
+      "start": "Assistant: ",
+      "end": "\n\n"
+    }
+  },
+  "assistant_generation": "Assistant:"
+}

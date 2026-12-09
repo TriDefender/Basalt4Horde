@@ -1,0 +1,18 @@
+{
+  "name": "Vicuna",
+  "roles": {
+    "system": {
+      "start": "",
+      "end": "\n\n"
+    },
+    "user": {
+      "start": "USER: ",
+      "end": "\n"
+    },
+    "assistant": {
+      "start": "ASSISTANT: ",
+      "end": "</s>\n"
+    }
+  },
+  "assistant_generation": ""
+}
