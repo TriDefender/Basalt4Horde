@@ -112,6 +112,91 @@ async def test_without_a_key_nothing_ever_calls_the_horde_but_the_engine_is_watc
     assert runtime.worker.state == "unconfigured"
 
 
+async def test_installing_credentials_in_running_unconfigured_runtime_enables_first_pop(tmp_path: Path) -> None:
+    horde, basalt = FakeHorde(), ready_engine()
+    horde.add_worker(NAME)
+    runtime = build_runtime(
+        attached_settings(),
+        horde_key=None,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "lock",
+        engine_interval_s=0.05,
+        start_when_ready=True,
+    )
+    run = asyncio.create_task(run_runtime(runtime))
+    try:
+        await wait_until(lambda: runtime.engine.state == "ready")
+        await runtime.install_horde_credentials(url=runtime.settings.horde.url, api_key=KEY)
+        await wait_until(lambda: bool(horde.pops))
+        assert runtime.worker.state == "online"
+        assert runtime.horde_key == KEY
+        assert runtime.settings.horde.url == runtime.horde._base_url
+    finally:
+        await runtime.worker.request_exit()
+        await asyncio.wait_for(run, 20)
+    assert all(KEY not in repr(pop) for pop in horde.pops)
+
+
+async def test_replacing_credentials_does_not_rearm_explicitly_stopped_worker(tmp_path: Path) -> None:
+    horde, basalt = FakeHorde(), ready_engine()
+    runtime = build_runtime(
+        attached_settings(),
+        horde_key=KEY,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "lock",
+        engine_interval_s=0.05,
+        start_when_ready=True,
+    )
+    run = asyncio.create_task(run_runtime(runtime))
+    try:
+        await wait_until(lambda: runtime.worker.state == "online")
+        await runtime.worker.stop_worker(maintenance=False)
+        before = len(horde.pops)
+        await runtime.install_horde_credentials(url=runtime.settings.horde.url, api_key="fake-replacement-key")
+        await asyncio.sleep(0.2)
+        assert runtime.worker.state == "stopped"
+        assert len(horde.pops) == before
+    finally:
+        await runtime.worker.request_exit()
+        await asyncio.wait_for(run, 20)
+
+
+async def test_install_credentials_refuses_readonly_and_exited_runtime(tmp_path: Path) -> None:
+    horde, basalt = FakeHorde(), ready_engine()
+    common: dict[str, Any] = {
+        "horde_key": None,
+        "horde_transport": horde.transport,
+        "basalt_transport": basalt.transport,
+        "lock_path": tmp_path / "lock",
+    }
+    owner = build_runtime(attached_settings(), **common)
+    readonly = build_runtime(attached_settings(), **common)
+    try:
+        with pytest.raises(WorkerRefused, match="another instance"):
+            await readonly.install_horde_credentials(url=readonly.settings.horde.url, api_key=KEY)
+    finally:
+        owner.lock.release()
+        await owner.horde.aclose()
+        await owner.basalt.aclose()
+        await readonly.horde.aclose()
+        await readonly.basalt.aclose()
+
+    finished = build_runtime(
+        attached_settings(),
+        horde_key=None,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "finished-lock",
+    )
+    run = asyncio.create_task(run_runtime(finished))
+    await finished.worker.request_exit()
+    await asyncio.wait_for(run, 20)
+    with pytest.raises(WorkerRefused, match="exiting or has exited"):
+        await finished.install_horde_credentials(url=finished.settings.horde.url, api_key=KEY)
+
+
 async def test_a_prompt_job_flows_end_to_end_and_exit_puts_the_worker_into_maintenance(tmp_path: Path) -> None:
     horde, basalt = FakeHorde(), ready_engine()
     record = horde.add_worker(NAME)

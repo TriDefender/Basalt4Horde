@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -161,9 +161,11 @@ class FakeSupervisor:
         return [payload for call, payload in self.calls if call == name]
 
 
-def mock_horde_factory(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[[str], HordeClient]:
+def mock_horde_factory(
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> Callable[[str, str], HordeClient]:
     """Build a horde factory answering through ``handler`` on a MockTransport."""
-    return lambda key: HordeClient(HORDE_URL, key, transport=httpx.MockTransport(handler))
+    return lambda url, key: HordeClient(url, key, transport=httpx.MockTransport(handler))
 
 
 def workers_mine_handler(workers: list[dict[str, Any]] | None = None) -> Callable[[httpx.Request], httpx.Response]:
@@ -202,8 +204,9 @@ def build_app(
     supervisor: FakeSupervisor | None = None,
     settings: Settings | None = None,
     bus: EventBus | None = None,
-    horde_factory: Callable[[str], HordeClient] | None = None,
+    horde_factory: Callable[[str, str], HordeClient] | None = None,
     horde_key: str | None = None,
+    install_horde_credentials: Callable[[str, str], Awaitable[None]] | None = None,
     save_settings: Callable[[Settings], None] | None = None,
     store: Store | None = None,
 ) -> BridgeApp:
@@ -214,8 +217,13 @@ def build_app(
         bus=bus,
         horde_factory=horde_factory,
         horde_key=horde_key,
+        install_horde_credentials=install_horde_credentials or _install_credentials,
         save_settings=save_settings,
     )
+
+
+async def _install_credentials(url: str, key: str) -> None:
+    """Test default: consume runtime credentials without exposing them."""
 
 
 def sample_messages() -> list[BridgeMessage]:
@@ -1145,7 +1153,7 @@ async def test_save_horde_key_refuses_a_rejected_key_and_writes_nothing(
     app = build_app(horde_factory=mock_horde_factory(find_user_handler(403, {"rc": "BADKEY", "message": "rejected"})))
     async with app.run_test(size=(80, 24)):
         with pytest.raises(ValueError, match="rejected the key"):
-            await app.save_horde_key(FAKE_HORDE_KEY)
+            await app.save_horde_key(FAKE_HORDE_KEY, url=HORDE_URL)
     assert not (tmp_path / "secrets.toml").exists()
 
 
@@ -1158,13 +1166,147 @@ async def test_save_horde_key_persists_an_accepted_key_and_keeps_the_basalt_key(
     account = {"username": "demo-owner", "kudos": 5.0, "trusted": False}
     app = build_app(horde_factory=mock_horde_factory(find_user_handler(200, account)))
     async with app.run_test(size=(80, 24)) as pilot:
-        returned = await app.save_horde_key(FAKE_HORDE_KEY)
+        returned = await app.save_horde_key(FAKE_HORDE_KEY, url=HORDE_URL)
         assert returned == account
         secrets = load_secrets()
         assert secrets.horde_api_key == FAKE_HORDE_KEY
         assert secrets.basalt_api_key == FAKE_ENGINE_KEY
         await pilot.pause()
         assert any("horde API key saved" in event.message for event in app._store.state.logs)
+
+
+async def test_save_horde_key_validates_selected_endpoint_before_runtime_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entered Horde URL is used for account validation and runtime installation."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    requested: list[str] = []
+    installed: list[tuple[str, str]] = []
+    selected_url = "https://selected-horde.test/"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(200, json={"username": "selected-owner"})
+
+    async def install(url: str, key: str) -> None:
+        installed.append((url, key))
+
+    app = build_app(
+        horde_factory=lambda url, key: HordeClient(url, key, transport=httpx.MockTransport(handle)),
+        install_horde_credentials=install,
+    )
+    async with app.run_test(size=(80, 24)):
+        account = await app.save_horde_key(FAKE_HORDE_KEY, url=selected_url)
+
+    assert requested == ["https://selected-horde.test/api/v2/find_user"]
+    assert account["username"] == "selected-owner"
+    assert installed == [("https://selected-horde.test", FAKE_HORDE_KEY)]
+    assert load_secrets().horde_api_key == FAKE_HORDE_KEY
+
+
+async def test_cancel_after_account_validation_prevents_runtime_install_and_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late cancellation after find_user completes leaves runtime and secrets untouched."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    cancelled = False
+    installed: list[tuple[str, str]] = []
+
+    def response(request: httpx.Request) -> httpx.Response:
+        nonlocal cancelled
+        cancelled = True
+        return httpx.Response(200, json={"username": "late-owner"})
+
+    async def install(url: str, key: str) -> None:
+        installed.append((url, key))
+
+    app = build_app(
+        horde_factory=mock_horde_factory(response),
+        install_horde_credentials=install,
+    )
+    async with app.run_test(size=(80, 24)):
+        with pytest.raises(asyncio.CancelledError):
+            await app.save_horde_key(FAKE_HORDE_KEY, url=HORDE_URL, cancelled=lambda: cancelled)
+
+    assert installed == []
+    assert load_secrets().horde_api_key is None
+
+
+async def test_runtime_refusal_does_not_replace_saved_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runtime refusal after account validation leaves persisted Horde credentials unchanged."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    save_secrets(Secrets(horde_api_key="old-fake-key-0000", basalt_api_key=FAKE_ENGINE_KEY))
+
+    async def refuse_install(url: str, key: str) -> None:
+        raise WorkerRefused("stop the worker and let its jobs finish before changing Horde credentials")
+
+    app = build_app(
+        horde_factory=mock_horde_factory(find_user_handler()),
+        install_horde_credentials=refuse_install,
+    )
+    async with app.run_test(size=(80, 24)):
+        with pytest.raises(WorkerRefused, match="stop the worker"):
+            await app.save_horde_key(FAKE_HORDE_KEY, url="https://replacement-horde.test")
+
+    assert load_secrets() == Secrets(horde_api_key="old-fake-key-0000", basalt_api_key=FAKE_ENGINE_KEY)
+
+
+async def test_cancellation_during_runtime_install_restores_prior_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancellation during the runtime handoff rolls the staged secrets file back."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    previous = Secrets(horde_api_key="old-fake-key-0000", basalt_api_key=FAKE_ENGINE_KEY)
+    save_secrets(previous)
+
+    async def cancel_install(url: str, key: str) -> None:
+        raise asyncio.CancelledError
+
+    app = build_app(
+        horde_factory=mock_horde_factory(find_user_handler()),
+        install_horde_credentials=cancel_install,
+    )
+    async with app.run_test(size=(80, 24)):
+        with pytest.raises(asyncio.CancelledError):
+            await app.save_horde_key(FAKE_HORDE_KEY, url="https://replacement-horde.test")
+
+    assert load_secrets() == previous
+
+
+async def test_secrets_write_failure_never_calls_runtime_installer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An atomic secrets-write error occurs before runtime installation and preserves existing credentials."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    previous = Secrets(horde_api_key="old-fake-key-0000", basalt_api_key=FAKE_ENGINE_KEY)
+    save_secrets(previous)
+    installed: list[tuple[str, str]] = []
+    states: list[bool] = []
+
+    async def install(url: str, key: str) -> None:
+        installed.append((url, key))
+
+    def fail_write(secrets: Secrets) -> None:
+        raise OSError("simulated secrets write failure")
+
+    monkeypatch.setattr("basalt_worker.tui.app.save_secrets", fail_write)
+    app = build_app(
+        horde_factory=mock_horde_factory(find_user_handler()),
+        install_horde_credentials=install,
+    )
+    async with app.run_test(size=(80, 24)):
+        with pytest.raises(OSError, match="simulated secrets write failure"):
+            await app.save_horde_key(
+                FAKE_HORDE_KEY,
+                url=HORDE_URL,
+                commit_state=states.append,
+            )
+
+    assert installed == []
+    assert states == [True, False]
+    assert load_secrets() == previous
 
 
 # --------------------------------------------------------------------------- #

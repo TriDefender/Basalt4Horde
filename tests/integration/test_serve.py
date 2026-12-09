@@ -76,12 +76,12 @@ class Harness:
         horde, basalt = self.horde, self.basalt
 
         def build(settings: Settings, **kwargs: Any) -> Any:
+            kwargs["horde_transport"] = horde.transport
+            kwargs["basalt_transport"] = basalt.transport
+            kwargs["lock_path"] = tmp_path / "lock"
+            kwargs["engine_interval_s"] = 0.02
             return real_build(
                 settings,
-                horde_transport=horde.transport,
-                basalt_transport=basalt.transport,
-                lock_path=tmp_path / "lock",
-                engine_interval_s=0.02,
                 **kwargs,
             )
 
@@ -119,8 +119,13 @@ class Harness:
 async def start(harness: Harness) -> asyncio.Task[int]:
     """Run ``serve()`` as a task and wait until its app is up."""
     task = asyncio.create_task(cli.serve())
-    await wait_until(lambda: harness.app is not None, message="serve() never showed the interface")
-    return task
+    for _ in range(750):
+        if task.done():
+            task.result()  # surface the startup exception instead of disguising it as an interface timeout
+        if harness.app is not None:
+            return task
+        await asyncio.sleep(0.02)
+    raise AssertionError("serve() never showed the interface")
 
 
 def plain(widget: Any) -> str:

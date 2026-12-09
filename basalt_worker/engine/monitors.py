@@ -293,6 +293,10 @@ class HordeMonitor:
         """Ask :meth:`run` to finish; it leaves after the current cycle, interrupting the sleep."""
         self._stop.set()
 
+    def update_settings(self, settings: Settings) -> None:
+        """Use the newly installed endpoint's polling policy without rebuilding the monitor."""
+        self._settings = settings
+
     # -- helpers ----------------------------------------------------------------
 
     async def _find_worker_record(self) -> dict[str, Any] | None:

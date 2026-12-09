@@ -13,6 +13,8 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
+
 from basalt_worker.config.paths import CONFIG_DIR_ENV
 from basalt_worker.constants import BRIDGE_AGENT, __version__
 
@@ -91,7 +93,11 @@ async def screenshots(directory: Path, pane: str | None = None) -> list[Path]:
     return [directory / f"{name}.svg" for name in wanted]
 
 
-async def serve() -> int:
+async def serve(
+    *,
+    horde_transport: httpx.AsyncBaseTransport | None = None,
+    basalt_transport: httpx.AsyncBaseTransport | None = None,
+) -> int:
     """Load settings and secrets, build and run the runtime, and run the interface.
 
     A second instance on the same configuration directory runs read-only: it announces
@@ -130,6 +136,8 @@ async def serve() -> int:
         settings,
         horde_key=horde_key,
         basalt_key=resolve_basalt_key(secrets),
+        horde_transport=horde_transport,
+        basalt_transport=basalt_transport,
         save_settings=save_settings,
         start_when_ready=True,  # the worker works from launch on, as the legacy bridge did
     )
@@ -156,8 +164,9 @@ async def serve() -> int:
         supervisor=runtime.worker,
         store=store,
         bus=runtime.bus,
-        horde_factory=lambda key: HordeClient(settings.horde.url, key),
+        horde_factory=lambda url, key: HordeClient(url, key, transport=horde_transport),
         horde_key=horde_key,
+        install_horde_credentials=lambda url, key: runtime.install_horde_credentials(url=url, api_key=key),
         save_settings=save_settings,
         log_path=log_path,
         runtime=runtime,

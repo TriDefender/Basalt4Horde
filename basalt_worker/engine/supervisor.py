@@ -185,6 +185,11 @@ class WorkerSupervisor:
         return self._state == "online" and self._adv is not None and self._adv.ready
 
     @property
+    def exiting(self) -> bool:
+        """Whether exit has been requested and no further start/configuration is allowed."""
+        return self._exiting
+
+    @property
     def not_ready_reason(self) -> str:
         """Why the worker is not ready to pop; empty when it is."""
         if self.ready:
@@ -414,6 +419,14 @@ class WorkerSupervisor:
         """Ask :meth:`run` to shut everything down and return; never raises."""
         self._exiting = True
         self._exit_event.set()
+
+    async def install_horde_key(self, api_key: str) -> None:
+        """Enable a newly configured worker and honor the armed launch policy."""
+        was_configured = bool(self._horde_key)
+        self._horde_key = api_key
+        if not was_configured and self._state == "unconfigured":
+            await self._set("stopped", "horde credentials installed")
+            self._take_resume_task()
 
     async def run(self, *, start_when_ready: bool = False) -> None:
         """Run the worker until :meth:`request_exit`, then shut it down.

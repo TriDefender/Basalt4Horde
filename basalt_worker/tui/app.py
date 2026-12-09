@@ -18,7 +18,7 @@ which repaints the chrome and hands the new state to the current pane.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -37,7 +37,8 @@ from textual.widgets import Button, Footer, Header, Static
 from basalt_worker.adapters import basalt_config
 from basalt_worker.adapters.basalt_config import BasaltConfig, ConfigConflictError, ConfigIssue, WeightFile
 from basalt_worker.adapters.horde_client import HordeClient, HordeError
-from basalt_worker.config.settings import CardOverrideSettings, Settings
+from basalt_worker.config import paths
+from basalt_worker.config.settings import CardOverrideSettings, HordeSettings, Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
 from basalt_worker.engine.events import AlertEvent, Event, LogEvent
 from basalt_worker.engine.ports import EngineError, SupervisorPort, WorkerRefused
@@ -70,6 +71,7 @@ from basalt_worker.tui.widgets import ClickableRow, Pill
 __all__ = ["BridgeApp", "ErrorDialog", "bridge_error_text"]
 
 ResultT = TypeVar("ResultT")
+_CREDENTIAL_INSTALL_TIMEOUT_S = 45.0
 
 #: The smallest terminal the interface is laid out for; below it the overlay takes over.
 MIN_SIZE = (80, 24)
@@ -327,8 +329,9 @@ class BridgeApp(App[None]):
         supervisor: SupervisorPort | None = None,
         store: Store | None = None,
         bus: Any = None,
-        horde_factory: Callable[[str], HordeClient] | None = None,
+        horde_factory: Callable[[str, str], HordeClient] | None = None,
         horde_key: str | None = None,
+        install_horde_credentials: Callable[[str, str], Awaitable[None]] | None = None,
         save_settings: Callable[[Settings], None] | None = None,
         log_path: Path | None = None,
         runtime: Any = None,
@@ -341,6 +344,7 @@ class BridgeApp(App[None]):
         self._bus = bus
         self._horde_factory = horde_factory
         self._horde_key = horde_key
+        self._install_horde_credentials = install_horde_credentials
         self._save_settings = save_settings
         self._log_path = log_path
         self._runtime = runtime
@@ -592,11 +596,20 @@ class BridgeApp(App[None]):
         self._store.apply(LogEvent(level=level, message=message))
         self._refresh_ui()
 
-    async def save_horde_key(self, key: str) -> dict[str, Any]:
-        """Validate ``key`` against the horde, then persist it into ``secrets.toml``.
+    async def save_horde_key(
+        self,
+        key: str,
+        *,
+        url: str,
+        cancelled: Callable[[], bool] | None = None,
+        commit_state: Callable[[bool], None] | None = None,
+    ) -> dict[str, Any]:
+        """Validate then transactionally persist and install Horde credentials.
 
         Args:
             key: The horde API key to store.
+            url: The selected Horde endpoint to validate and configure.
+            commit_state: Optional UI notification that the bounded install commit began or ended.
 
         Returns:
             The owner account the horde answered with for the new key.
@@ -606,15 +619,53 @@ class BridgeApp(App[None]):
         """
         if self._horde_factory is None:
             raise ValueError("no horde client available")
-        client = self._horde_factory(key)
+        if self._install_horde_credentials is None:
+            raise ValueError("runtime credential installation is unavailable")
+        selected_url = HordeSettings(url=url).url
+        client = self._horde_factory(selected_url, key)
         try:
             account = await client.find_user()
         except HordeError as exc:
             raise ValueError(f"the horde rejected the key (status {exc.status}, rc {exc.rc})") from exc
         finally:
             await client.aclose()
+        # A transport may complete after the user presses Cancel. Never let a late
+        # successful response turn cancelled input into a persisted credential.
+        if cancelled is not None and cancelled():
+            raise asyncio.CancelledError
         secrets = load_secrets()
-        save_secrets(Secrets(horde_api_key=key, basalt_api_key=secrets.basalt_api_key))
+        secrets_file = paths.secrets_path(paths.config_dir())
+        had_secrets_file = secrets_file.exists()
+        if commit_state is not None:
+            commit_state(True)
+        staged = False
+        try:
+            # Persist first: a failed disk write must never activate a key or start a local pop.
+            save_secrets(Secrets(horde_api_key=key, basalt_api_key=secrets.basalt_api_key))
+            staged = True
+            await asyncio.wait_for(
+                self._install_horde_credentials(selected_url, key),
+                timeout=_CREDENTIAL_INSTALL_TIMEOUT_S,
+            )
+        except (
+            asyncio.CancelledError,
+            HordeError,
+            OSError,
+            SettingsError,
+            TimeoutError,
+            ValidationError,
+            ValueError,
+            WorkerRefused,
+        ):
+            if staged:
+                if had_secrets_file:
+                    save_secrets(secrets)
+                else:
+                    secrets_file.unlink(missing_ok=True)
+            raise
+        finally:
+            if commit_state is not None:
+                commit_state(False)
         self._horde_key = key
         self.add_log("info", "horde API key saved; it applies the next time BasaltWorker starts")
         return account
@@ -814,7 +865,7 @@ class BridgeApp(App[None]):
         """``Refresh``: stamp the refresh; for the horde sections, pull this key's workers."""
         self._store.mark_refresh()
         if message.section in ("horde", "all") and self._horde_factory is not None and self._horde_key is not None:
-            client = self._horde_factory(self._horde_key)
+            client = self._horde_factory(self.settings.horde.url, self._horde_key)
             try:
                 body = await client.workers_mine(type="text")
                 self._store.set_workers(body.get("workers") or [])

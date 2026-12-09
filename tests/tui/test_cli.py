@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
-from basalt_worker.cli import VERSION_LINE, main, parse_args, screenshots
+from basalt_worker.cli import VERSION_LINE, main, parse_args, screenshots, serve
 from basalt_worker.config.paths import CONFIG_DIR_ENV
+from basalt_worker.config.settings import EngineSettings, Settings, WorkerSettings
+from basalt_worker.config.store import load_secrets, save_settings
 from basalt_worker.constants import BRIDGE_AGENT, __version__
+from basalt_worker.tui.app import BridgeApp
 from basalt_worker.tui.messages import PANE_NAMES
+from tests.contract.fake_basalt import FakeBasalt
+from tests.contract.fake_horde import FakeHorde
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TEST_HORDE_KEY = "first-run-fake-key-0000"
 
 
 def test_version_line_is_built_from_the_constants() -> None:
@@ -99,6 +107,71 @@ async def test_screenshots_writes_one_named_pane(tmp_path: Path) -> None:
     assert written == [tmp_path / "jobs.svg"]
     assert (tmp_path / "jobs.svg").is_file()
     assert len(list(tmp_path.iterdir())) == 1
+
+
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_first_run_serve_installs_credentials_and_pops_without_restart(
+    size: tuple[int, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real serve composition installs validated credentials and reaches its first fake pop."""
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    selected_url = "https://selected-horde.test"
+    settings = Settings(
+        worker=WorkerSettings(name="serve-first-run"),
+        engine=EngineSettings(mode="attached", url="http://fake-basalt.test"),
+    )
+    save_settings(settings)
+    horde = FakeHorde(api_key=TEST_HORDE_KEY)
+    basalt = FakeBasalt()
+    basalt.loaded = "test-model"
+    requested_hosts: list[str] = []
+
+    async def horde_handler(request: httpx.Request) -> httpx.Response:
+        requested_hosts.append(request.url.host)
+        return await horde.transport.handle_async_request(request)
+
+    monkeypatch.setattr(
+        "basalt_worker.tui.exit_guard.install_signal_exit",
+        lambda callback: None,
+    )
+    monkeypatch.setattr(
+        "basalt_worker.tui.exit_guard.install_console_exit",
+        lambda callback: None,
+    )
+
+    async def drive_first_run(app: BridgeApp) -> None:
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            pane = app.query_one("#main").query_one("#horde-key")
+            pane.value = TEST_HORDE_KEY
+            app.query_one("#horde-url").value = selected_url
+            button = app.query_one("#validate-key")
+            button.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            try:
+                async with asyncio.timeout(5):
+                    while not any(path == "/api/v2/generate/text/pop" for _, path, _ in horde.calls):
+                        await pilot.pause()
+            except TimeoutError as exc:
+                runtime = app._runtime
+                raise AssertionError(
+                    f"first pop missing; worker={runtime.worker.state}, engine={runtime.engine.state}, "
+                    f"key_result={app.query_one('#key-result').render().plain!r}, "
+                    f"endpoints={[path for _, path, _ in horde.calls]!r}"
+                ) from exc
+            assert "fake-owner" in app.query_one("#key-result").render().plain
+            assert load_secrets().horde_api_key == TEST_HORDE_KEY
+            assert any(
+                method == "POST" and path == "/api/v2/generate/text/pop" and key == TEST_HORDE_KEY
+                for method, path, key in horde.calls
+            )
+            assert requested_hosts and set(requested_hosts) == {"selected-horde.test"}
+            await app._runtime.worker.request_exit()
+            await pilot.pause()
+
+    monkeypatch.setattr(BridgeApp, "run_async", drive_first_run)
+    assert await serve(horde_transport=httpx.MockTransport(horde_handler), basalt_transport=basalt.transport) == 0
 
 
 def test_main_unknown_pane_returns_2_naming_the_valid_ones(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

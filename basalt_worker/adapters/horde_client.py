@@ -99,6 +99,18 @@ class HordeClient:
         if self._owns_client:
             await self._client.aclose()
 
+    def configure(self, base_url: str, api_key: str) -> None:
+        """Atomically change the endpoint and credential without replacing the transport."""
+        normalized_url = base_url.rstrip("/")
+        headers = {
+            "apikey": api_key,
+            "Client-Agent": BRIDGE_AGENT,
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json",
+        }
+        self._base_url, self._headers = normalized_url, headers
+        self._client.base_url = httpx.URL(normalized_url)
+
     async def _send(
         self,
         method: str,

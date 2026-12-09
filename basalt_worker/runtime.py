@@ -24,10 +24,11 @@ from basalt_worker.adapters.basalt_client import BasaltClient
 from basalt_worker.adapters.basalt_process import Spawner
 from basalt_worker.adapters.horde_client import HordeClient
 from basalt_worker.config import instance_lock, paths
-from basalt_worker.config.settings import Settings
+from basalt_worker.config.settings import HordeSettings, Settings
 from basalt_worker.engine.bus import EventBus
 from basalt_worker.engine.engine_supervisor import EngineSupervisor
 from basalt_worker.engine.monitors import HordeMonitor
+from basalt_worker.engine.ports import WorkerRefused
 from basalt_worker.engine.supervisor import WorkerSupervisor
 
 if TYPE_CHECKING:
@@ -72,11 +73,35 @@ class Runtime:
     basalt_key: str | None  # the engine key in use (generated in managed mode when none was given)
     lock: InstanceLock | None  # held when this process owns the worker
     start_when_ready: bool = False  # the program's launch setting: the worker starts by itself
+    _monitor_task: asyncio.Task[None] | None = None
+    _runtime_running: bool = False
+    _runtime_closed: bool = False
 
     @property
     def owns_instance(self) -> bool:
         """True when this process holds the single-instance lock and may run the worker."""
         return self.lock is not None
+
+    async def install_horde_credentials(self, *, url: str, api_key: str) -> None:
+        """Install validated credentials in-place; keeps the running runtime and transport."""
+        if self._runtime_closed or self.worker.exiting:
+            raise WorkerRefused("the runtime is exiting or has exited")
+        if self.lock is None:
+            raise WorkerRefused("another instance owns this worker; credentials cannot be installed here")
+        if self.worker.state in ("online", "starting", "draining") or self.worker.running_jobs:
+            raise WorkerRefused("stop the worker and let its jobs finish before changing Horde credentials")
+        horde_settings = HordeSettings.model_validate(self.settings.horde.model_dump() | {"url": url})
+        updated = Settings.model_validate(self.settings.model_dump() | {"horde": horde_settings.model_dump()})
+        was_unconfigured = self.horde_key is None
+        self.horde.configure(url, api_key)
+        self.settings = updated
+        self.monitor.update_settings(updated)
+        await self.worker.install_horde_key(api_key)
+        self.horde_key = api_key
+        if was_unconfigured and self.start_when_ready:
+            await self.worker.start_when_ready()
+        if self._monitor_task is None and self._runtime_running:
+            self._monitor_task = asyncio.create_task(self.monitor.run(), name="horde-monitor")
 
 
 def build_runtime(
@@ -168,15 +193,26 @@ async def run_runtime(runtime: Runtime) -> None:
     interface's listeners are attached, so nothing of it is missed.
     """
     loops = [asyncio.create_task(runtime.engine.run(), name="engine-loop")]
+    runtime._runtime_running = True
+    monitor_task: asyncio.Task[None] | None = None
     if runtime.horde_key:
-        loops.append(asyncio.create_task(runtime.monitor.run(), name="horde-monitor"))
+        monitor_task = asyncio.create_task(runtime.monitor.run(), name="horde-monitor")
+        runtime._monitor_task = monitor_task
+        loops.append(monitor_task)
     try:
         await runtime.worker.run(start_when_ready=runtime.start_when_ready)
     finally:
+        runtime._runtime_running = False
+        runtime._runtime_closed = True
         await runtime.engine.stop()  # managed: this stops the owned engine process
         for loop in loops:
             loop.cancel()
+        if runtime._monitor_task is not None and runtime._monitor_task not in loops:
+            runtime._monitor_task.cancel()
+            loops.append(runtime._monitor_task)
         await asyncio.gather(*loops, return_exceptions=True)
+        if monitor_task is not None:
+            await runtime.monitor.stop()
         await runtime.bus.close()
         await runtime.horde.aclose()
         await runtime.basalt.aclose()
