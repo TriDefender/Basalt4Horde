@@ -6,11 +6,17 @@ import re
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button
 
-from basalt_worker.tui.widgets import HotZone
-from tests.tui.layout import INTERACTIVE_NOTE, assert_layout, offscreen_interactive
+from basalt_worker.tui.widgets import ClickableRow, HotZone, StatusCard
+from tests.tui.layout import (
+    LAYOUT_NOTE,
+    assert_layout,
+    covered_interactive,
+    offscreen_interactive,
+    overlapping_docks,
+)
 
 
 class OnscreenApp(App[None]):
@@ -89,5 +95,121 @@ async def test_assert_layout_raises_with_the_note() -> None:
         with pytest.raises(AssertionError) as excinfo:
             assert_layout(app)
         message = str(excinfo.value)
-        assert message.startswith(INTERACTIVE_NOTE)
+        assert message.startswith(LAYOUT_NOTE)
         assert "HotZone#filler24" in message
+
+
+# --------------------------------------------------------------------------- #
+# Rule 2: the centre of an interactive widget must show that widget
+# --------------------------------------------------------------------------- #
+
+
+class CrossingDocksApp(App[None]):
+    """A left dock and a top dock holding a button each: both docks start at the same corner.
+
+    The top bar is composed after the side column, so it is painted over it: the side's
+    button is on screen, inside the screen, and still not what the user sees.
+    """
+
+    CSS = """
+    #side { dock: left; width: 20; }
+    #bar { dock: top; height: 3; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="side"):
+            yield Button("side", id="side-btn")
+        with Vertical(id="bar"):
+            yield Button("bar", id="bar-btn")
+
+
+class LayeredCrossingApp(CrossingDocksApp):
+    """The same layout, with the bar on its own layer — an overlay is what layers are for."""
+
+    CSS = (
+        CrossingDocksApp.CSS
+        + """
+    #bar { layer: over; }
+    """
+    )
+
+
+class RowsAndCardsApp(App[None]):
+    """Interactive widgets whose centre cell shows a child of theirs: a row's cells, a card's zone."""
+
+    def compose(self) -> ComposeResult:
+        yield ClickableRow(("first", "second"), id="row")
+        yield StatusCard("Card", "value", "hint", id="card")
+
+
+async def test_a_button_behind_another_widget_is_reported_with_the_covering_one() -> None:
+    """The side button's middle cell shows the bar's button: reported, naming both."""
+    app = CrossingDocksApp()
+    async with app.run_test(size=(80, 24)):
+        offenders = covered_interactive(app)
+        assert len(offenders) == 1, offenders
+        assert offenders[0].startswith("<Button#side-btn"), offenders
+        assert "hidden: cell (8, 1) shows <Button#bar-btn" in offenders[0], offenders
+
+
+async def test_a_widget_on_its_own_layer_is_still_a_cover() -> None:
+    """Rule 3 forgives a layered overlay; rule 2 does not: the hidden button stays reported."""
+    app = LayeredCrossingApp()
+    async with app.run_test(size=(80, 24)):
+        assert overlapping_docks(app) == []
+        assert [line.split(" hidden:")[0] for line in covered_interactive(app)] == [
+            "<Button#side-btn.-style-default> region=(0, 0, 16, 3)"  # Textual's own style class shows
+        ]
+
+
+async def test_children_at_the_centre_cell_are_not_covers() -> None:
+    """A row shows its cell, a card shows its zone: neither is hidden by its own child."""
+    app = RowsAndCardsApp()
+    async with app.run_test(size=(80, 24)):
+        assert covered_interactive(app) == []
+        assert_layout(app)
+
+
+# --------------------------------------------------------------------------- #
+# Rule 3: docks on different edges must not overlap
+# --------------------------------------------------------------------------- #
+
+
+async def test_docks_on_different_edges_that_meet_are_reported_as_a_pair() -> None:
+    """The left dock and the top dock share the top-left corner: one line names both edges."""
+    app = CrossingDocksApp()
+    async with app.run_test(size=(80, 24)):
+        offenders = overlapping_docks(app)
+        assert len(offenders) == 1, offenders
+        assert offenders[0] == (
+            "<left> <Vertical#side> region=(0, 0, 20, 24) overlaps <top> <Vertical#bar> region=(0, 0, 80, 3)"
+            " — docks on different edges are anchored to the same corners"
+        ), offenders
+        with pytest.raises(AssertionError) as excinfo:
+            assert_layout(app)
+        assert str(excinfo.value).startswith(LAYOUT_NOTE)
+
+
+class StackedStripsApp(App[None]):
+    """Two docks on the same edge (both right) may share their corner, as the header's clock does."""
+
+    CSS = """
+    #first { dock: right; width: 10; }
+    #second { dock: right; width: 10; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="first"):
+            yield Button("a", id="a")
+        with Horizontal(id="second"):
+            yield Button("b", id="b")
+
+
+async def test_docks_on_the_same_edge_and_hidden_widgets_are_not_reported() -> None:
+    """Same-edge docks are accepted, and a dock that is not displayed has no region and is skipped."""
+    app = StackedStripsApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        assert overlapping_docks(app) == []
+        app.query_one("#first", Horizontal).display = False
+        await pilot.pause()
+        assert overlapping_docks(app) == []
