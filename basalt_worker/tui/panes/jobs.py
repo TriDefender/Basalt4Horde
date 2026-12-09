@@ -270,7 +270,7 @@ class JobsPane(Pane):
         gone = [widget for job_id, widget in self._rows.items() if job_id not in live]
         if gone:
             self._rows = {job_id: widget for job_id, widget in self._rows.items() if job_id in live}
-            scroller.remove_children(*gone)
+            scroller.remove_children(gone)
         visible = [row for row in reversed(state.jobs) if self._passes(row)]
         visible_ids = {row.job_id for row in visible}
         new_rows: list[ClickableRow] = []
@@ -385,12 +385,20 @@ class JobsPane(Pane):
     def _render_prompt_section(self, state: UiState) -> None:
         """Show the prompt section only while prompts are shown; fetch through the one door."""
         privacy = state.privacy_show_prompts
-        self.query_one("#job-text-title", Static).display = privacy
+        selected_row = self._selected_row(state)
+        has_prompt_context = state.selected_job is None or selected_row is not None
+        self.query_one("#job-text-title", Static).display = privacy and has_prompt_context
         text_widget = self.query_one("#job-text", Static)
-        text_widget.display = privacy
+        text_widget.display = privacy and has_prompt_context
         if not privacy:
             # Hidden: forget the shown text and which job it belonged to. A later reveal
             # refetches through the door; nothing stale sits in the widget meanwhile.
+            text_widget.update("")
+            self._text_job = None
+            return
+        if state.selected_job is not None and selected_row is None:
+            # A selected id can outlive the store's bounded job ring. Its prompt is no
+            # longer an eligible selection, even if the runtime still has its payload.
             text_widget.update("")
             self._text_job = None
             return
@@ -411,7 +419,12 @@ class JobsPane(Pane):
         """
         payload = await self.app.job_text(job_id)
         state = self._state
-        if state is None or state.selected_job != job_id or not state.privacy_show_prompts:
+        if (
+            state is None
+            or state.selected_job != job_id
+            or not state.privacy_show_prompts
+            or self._selected_row(state) is None
+        ):
             return
         self.query_one("#job-text", Static).update(escape(self._payload_text(payload)))
 
