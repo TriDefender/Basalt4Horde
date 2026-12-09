@@ -20,6 +20,8 @@ from typing import Any
 
 import httpx
 
+from basalt_worker.adapters import basalt_config
+from basalt_worker.adapters.basalt_process import LaunchPlan
 from basalt_worker.config.settings import EngineSettings, Settings, WorkerSettings
 from basalt_worker.engine.events import AlertEvent, CardEvent, Event, JobEvent, LogEvent, StatsEvent
 from basalt_worker.runtime import Runtime, build_runtime, run_runtime
@@ -195,6 +197,90 @@ async def test_a_whole_session_from_start_to_exit(tmp_path: Path) -> None:
     assert runtime.worker.state == "maintenance"  # the exit put the worker back into maintenance
     assert record["maintenance_mode"] is True
     assert_no_prompt_or_reply_leak(events, PROMPT_TEXT, RAW_REPLY_TEXT, CHAT_PROMPT_TEXT, CHAT_REPLY_TEXT)
+
+
+async def test_one_runtime_session_submits_cancels_faults_and_refreshes_its_card(tmp_path: Path) -> None:
+    """A single composed session exercises jobs, cancellation, a fault, card refresh and maintenance."""
+    horde, basalt = FakeHorde(), ready_engine()
+    record = horde.add_worker(NAME)
+    basalt.models_configured.append("next-model")
+    horde.jobs.extend(
+        [
+            {"id": "session-prompt", "model": "test-model", "payload": {"prompt": PROMPT_TEXT, "max_length": 16}},
+            {
+                "id": "session-cancel",
+                "model": "next-model",
+                "chat": True,
+                "payload": {
+                    "messages": [{"role": "user", "content": CHAT_PROMPT_TEXT}],
+                    "stream_progress": True,
+                    "max_tokens": 16,
+                },
+            },
+            {"id": "session-fault", "model": "next-model", "payload": {"prompt": "overflow", "max_length": 16}},
+        ]
+    )
+    horde.cancelled.add("session-cancel")
+    basalt.raw_script.extend(
+        [
+            RawScript(pieces=["Brontide", " mosaic", " answer"], finish_reason="stop"),
+            RawScript(status=400, error_text="the prompt exceeds the available context window"),
+        ]
+    )
+    basalt.chat_script.append(ChatScript(deltas=[{"content": "cancel me"}], finish_reason="stop"))
+    runtime = build_runtime(
+        session_settings(),
+        horde_key=KEY,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "lock",
+        engine_interval_s=0.02,
+    )
+    store = Store()
+    runtime.bus.subscribe(store.apply)
+    events: list[Event] = []
+    runtime.bus.subscribe(events.append)
+    run = asyncio.create_task(run_runtime(runtime))
+    try:
+        await wait_until(lambda: runtime.engine.state == "ready")
+        await runtime.worker.start_worker()
+        await wait_until(
+            lambda: any(
+                isinstance(event, CardEvent) and event.pop_body.get("models") == ["test-model"] for event in events
+            )
+        )
+        await runtime.worker.engine_action("switch_model", "next-model")
+        await wait_until(
+            lambda: any(
+                isinstance(event, CardEvent) and event.pop_body.get("models") == ["next-model"] for event in events
+            ),
+            message="engine model change was not reflected in the advertised card",
+        )
+        await wait_until(
+            lambda: (
+                store.job("session-prompt") is not None
+                and store.job("session-prompt").state == "submitted"
+                and store.job("session-cancel") is not None
+                and store.job("session-cancel").state == "cancelled"
+                and store.job("session-fault") is not None
+                and store.job("session-fault").state == "faulted"
+            ),
+            message="the session did not complete its submit, cancel and fault paths",
+        )
+
+        assert [body["id"] for body in horde.submitted] == ["session-prompt", "session-fault"]
+        assert horde.submitted[0]["generation"] == RAW_REPLY_TEXT
+        assert horde.submitted[1]["fault_reason"] == "prompt_overflow"
+        assert any(call[1] == PROGRESS_PATH for call in horde.calls)
+        assert not [body for body in horde.submitted if body["id"] == "session-cancel"]
+
+        await runtime.worker.stop_worker()
+        assert runtime.worker.state == "maintenance"
+        assert record["maintenance_mode"] is True
+        assert record["maintenance_msg"] == MAINTENANCE_MESSAGE
+    finally:
+        await exit_runtime(runtime, run)
+    assert_no_prompt_or_reply_leak(events, PROMPT_TEXT, RAW_REPLY_TEXT, CHAT_PROMPT_TEXT)
 
 
 async def test_a_client_cancel_stops_the_runner_and_marks_the_job_cancelled(tmp_path: Path) -> None:
@@ -400,6 +486,128 @@ async def test_the_card_follows_the_engine_and_three_parked_jobs_run_at_once(tmp
     for body in horde.submitted:
         assert set(body) == {"id", "generation", "seed"}
     assert_no_prompt_or_reply_leak(events, PROMPT_TEXT, RAW_REPLY_TEXT)
+
+
+async def test_managed_config_max_running_restart_advertises_observed_slots(tmp_path: Path) -> None:
+    """Edit the real config, restart the managed fake, and advertise its reported serving capacity."""
+
+    class ConfigEngineHandle:
+        """Managed process handle that switches the scripted HTTP server off on stop."""
+
+        def __init__(self, stop_server: Callable[[], None]) -> None:
+            self.pid = 424242
+            self.lines: asyncio.Queue[str] = asyncio.Queue()
+            self.alive = True
+            self._stop_server = stop_server
+
+        def is_running(self) -> bool:
+            return self.alive
+
+        def graceful(self) -> None:
+            self.alive = False
+            self._stop_server()
+
+        def terminate(self) -> None:
+            self.graceful()
+
+        def kill(self) -> None:
+            self.graceful()
+
+        async def wait(self, timeout: float | None = None) -> int | None:
+            return 0 if not self.alive else None
+
+    horde = FakeHorde()
+    horde.add_worker(NAME)
+    basalt = FakeBasalt()
+    binary = tmp_path / "basalt.exe"
+    binary.write_bytes(b"fake executable marker")
+    config_path = tmp_path / "engine.json"
+    config_path.write_text(
+        '{"version":2,"models":[{"model":"weights.basalt","alias":"test-model","max-running":2}]}',
+        encoding="utf-8",
+    )
+    launches: list[tuple[int, ConfigEngineHandle]] = []
+
+    def spawn_from_config(plan: LaunchPlan) -> ConfigEngineHandle:
+        """Make this launch's reported slots derive from the config Basalt was actually given."""
+        loaded_path = Path(plan.argv[plan.argv.index("--config") + 1])
+        launched_config = basalt_config.load(loaded_path)
+        configured = launched_config.effective(0, "max-running")
+        assert isinstance(configured, int)
+        # Model an engine that may realize fewer slots than requested; the report remains authoritative.
+        serving = max(1, configured - 1)
+        basalt.concurrency = serving
+        basalt.models_configured = ["test-model"]
+        basalt.loaded = "test-model"
+        basalt.down = False
+        handle = ConfigEngineHandle(lambda: setattr(basalt, "down", True))
+        launches.append((configured, handle))
+        return handle
+
+    settings = Settings(
+        worker=WorkerSettings(name=NAME),
+        engine=EngineSettings(
+            mode="managed",
+            url=ENGINE_URL,
+            binary=str(binary),
+            active_config=str(config_path),
+        ),
+    )
+    runtime = build_runtime(
+        settings,
+        horde_key=KEY,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "lock",
+        engine_work_dir=tmp_path / "engine-work",
+        spawn=spawn_from_config,
+        engine_interval_s=0.02,
+    )
+    events: list[Event] = []
+    runtime.bus.subscribe(events.append)
+    run = asyncio.create_task(run_runtime(runtime))
+    try:
+        await wait_until(lambda: runtime.engine.state == "ready")
+        await runtime.worker.start_worker()
+        await wait_until(lambda: bool(horde.pops), message="initial managed config did not lead to a pop")
+        assert launches[0][0] == 2
+        assert runtime.engine.facts.concurrency == 1
+        assert horde.pops[-1]["threads"] == 1
+        assert any(isinstance(event, CardEvent) and event.pop_body.get("threads") == 1 for event in events), (
+            "initial card did not use the engine's reported serving slots"
+        )
+
+        edited = basalt_config.load(config_path)
+        basalt_config.set_entry_value(edited, 0, "max-running", 6)
+        basalt_config.save(edited)
+        assert basalt_config.load(config_path).effective(0, "max-running") == 6
+        pops_before_restart = len(horde.pops)
+
+        await runtime.worker.engine_action("restart")
+        await wait_until(
+            lambda: len(launches) == 2 and runtime.engine.state == "ready" and runtime.worker.state == "online",
+            message="managed restart did not return the worker online",
+        )
+        await wait_until(
+            lambda: len(horde.pops) > pops_before_restart and horde.pops[-1].get("threads") == 5,
+            message="the next pop did not advertise the restarted engine's reported slots",
+        )
+
+        assert [configured for configured, _handle in launches] == [2, 6]
+        assert launches[1][0] == basalt_config.load(config_path).effective(0, "max-running")
+        assert runtime.engine.facts.concurrency == 5  # fake server reports six requested minus one realized slot
+        assert runtime.worker.pop_body["threads"] == 5
+        assert horde.pops[-1]["threads"] == 5
+        assert horde.pops[-1]["threads"] != launches[-1][0]  # configured max-running is not the card authority
+        assert any(isinstance(event, CardEvent) and event.pop_body.get("threads") == 5 for event in events), (
+            "refreshed card ignored the observed serving slots"
+        )
+        assert not any(handle.is_running() for _configured, handle in launches[:-1])
+    finally:
+        await exit_runtime(runtime, run)
+
+    assert all(not handle.is_running() for _configured, handle in launches)
+    assert not (tmp_path / "engine-work" / "basalt-api-key").exists()
 
 
 async def test_the_interface_store_follows_the_session(tmp_path: Path) -> None:
