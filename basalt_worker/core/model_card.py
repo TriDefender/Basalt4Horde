@@ -88,6 +88,9 @@ class EngineFacts:
     more_samplers: bool | None = None
     fit_max_tokens: bool | None = None  # None = unknown (assume off)
     version: str | None = None
+    launch_argv: tuple[str, ...] | None = None  # display-safe actual managed command (key file path only)
+    slots: tuple[dict[str, Any], ...] = ()
+    model_status: dict[str, Any] | None = None
 
 
 @dataclass
