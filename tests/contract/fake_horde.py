@@ -165,6 +165,8 @@ class FakeHorde:
         else:
             self._served[str(job["id"])] = job
             payload = {"id": job["id"], "ttl": self.ttl, "model": job.get("model"), "payload": job.get("payload", {})}
+            if job.get("chat"):
+                payload["chat"] = True  # the horde marks a chat job this way; a prompt job has no such field
         payload["skipped"] = self.skipped
         payload["messages"] = self.messages
         return self._json(200, payload)

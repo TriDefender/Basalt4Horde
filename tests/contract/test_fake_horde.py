@@ -359,3 +359,17 @@ async def test_down_refuses_every_connection_until_the_horde_is_back() -> None:
         fake.down = False
         assert (await client.find_user())["username"] == "fake-owner"
     assert fake.calls[-1] == ("GET", "/api/v2/find_user", FAKE_KEY)
+
+
+async def test_a_chat_job_is_served_marked_chat_and_a_prompt_job_is_not() -> None:
+    """As on the real horde: a chat pop carries ``chat: true``; a prompt job has no such field."""
+    fake = FakeHorde()
+    fake.jobs.append({"id": "chat-1", "model": "m", "chat": True, "payload": {"messages": [], "stream_progress": True}})
+    fake.jobs.append({"id": "prompt-1", "model": "m", "payload": {"prompt": "hi"}})
+    async with fake.client() as client:
+        chat = await client.pop({"name": "bridge"})
+        prompt = await client.pop({"name": "bridge"})
+    assert chat.job is not None and chat.job["chat"] is True
+    assert prompt.job is not None and "chat" not in prompt.job  # how the worker tells the kinds apart
+    # the marker lives on the served job, never inside the payload
+    assert "stream_progress" in chat.job["payload"] and "chat" not in chat.job["payload"]
