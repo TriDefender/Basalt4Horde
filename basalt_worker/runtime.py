@@ -71,6 +71,7 @@ class Runtime:
     horde_key: str | None
     basalt_key: str | None  # the engine key in use (generated in managed mode when none was given)
     lock: InstanceLock | None  # held when this process owns the worker
+    start_when_ready: bool = False  # the program's launch setting: the worker starts by itself
 
     @property
     def owns_instance(self) -> bool:
@@ -92,6 +93,7 @@ def build_runtime(
     engine_interval_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    start_when_ready: bool = False,
 ) -> Runtime:
     """Build every part from ``settings`` and the keys; nothing runs yet.
 
@@ -101,6 +103,8 @@ def build_runtime(
     directory's); a second instance on the same directory builds read-only — it may not run
     the worker, and in managed mode its engine loop never launches an engine. The transports,
     the spawner, the work directory, the clock and the sleep are seams for tests.
+    ``start_when_ready`` is the program's launch setting: :func:`run_runtime` then starts the
+    worker by itself, as soon as the engine and the horde let it.
     """
     bus = EventBus()
     managed = settings.engine.mode == "managed"
@@ -150,6 +154,7 @@ def build_runtime(
         horde_key=horde_key,
         basalt_key=engine_key,
         lock=lock,
+        start_when_ready=start_when_ready,
     )
 
 
@@ -159,12 +164,14 @@ async def run_runtime(runtime: Runtime) -> None:
     ``worker.run()`` returns once :meth:`WorkerSupervisor.request_exit` was answered — the
     worker has then drained, faulted its leftovers and put itself into maintenance. Whatever
     happens next, the owned engine is stopped, the loops are ended and the clients closed.
+    With ``runtime.start_when_ready`` the worker starts by itself once the loops and the
+    interface's listeners are attached, so nothing of it is missed.
     """
     loops = [asyncio.create_task(runtime.engine.run(), name="engine-loop")]
     if runtime.horde_key:
         loops.append(asyncio.create_task(runtime.monitor.run(), name="horde-monitor"))
     try:
-        await runtime.worker.run()
+        await runtime.worker.run(start_when_ready=runtime.start_when_ready)
     finally:
         await runtime.engine.stop()  # managed: this stops the owned engine process
         for loop in loops:

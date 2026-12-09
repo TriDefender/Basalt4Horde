@@ -176,7 +176,6 @@ class WorkerSupervisor:
         """
         if self._state in ("online", "starting"):
             return
-        self._resume_when_ready = False
         if not self._horde_key:
             raise WorkerRefused("no horde API key is set; add one to secrets.toml or the environment")
         if self._lock is None:
@@ -196,6 +195,7 @@ class WorkerSupervisor:
             raise
         if not proceed:
             return
+        self._resume_when_ready = False  # a start that went ahead ends any armed one
         pool = Pool(
             run_job=self._run_job,
             threads=lambda: int(self.card.get("threads") or 1) if self.card is not None else 1,
@@ -211,6 +211,31 @@ class WorkerSupervisor:
         loop_task.add_done_callback(self._on_loop_done)
         self._loop_task = loop_task
         await self._set("online", f"popping as {self._settings.worker.name}")
+
+    async def start_when_ready(self) -> bool:
+        """Start the worker as soon as it can run — what the program does at launch.
+
+        Brings the pop loop up at once when everything is ready. Otherwise the start stays
+        armed: it goes ahead on the engine event that finds the engine ready, and — when the
+        horde did not answer — on the horde poll that finds it answering again. An explicit
+        stop (:meth:`stop_worker`) disarms it.
+
+        Returns:
+            True when the worker is running or its start is armed; False when there is nothing
+            to arm — no key, another instance owns the worker, or the worker is exiting — in
+            which case nothing was changed.
+        """
+        if not self._horde_key or self._lock is None or self._exiting:
+            return False
+        if self._state in ("online", "starting"):
+            return True
+        try:
+            await self.start_worker()
+        except HordeError as exc:
+            await self._postpone_start(f"the horde refused the start ({exc.status} {exc.rc})")
+        except WorkerRefused as exc:
+            await self._postpone_start(exc.reason)
+        return True
 
     async def stop_worker(
         self,
@@ -328,14 +353,17 @@ class WorkerSupervisor:
         self._exiting = True
         self._exit_event.set()
 
-    async def run(self) -> None:
+    async def run(self, *, start_when_ready: bool = False) -> None:
         """Run the worker until :meth:`request_exit`, then shut it down.
 
         The engine watch and the horde monitors are run by whoever composes the runtime; the
-        worker only needs their ports.
+        worker only needs their ports. ``start_when_ready`` is what the program asks at
+        launch: the worker then starts by itself (:meth:`start_when_ready`).
         """
         await self._set(self._state, "")
         await self._refresh_advertisement()
+        if start_when_ready:
+            await self.start_when_ready()
         await self._exit_event.wait()
         await self._shutdown()
 
@@ -570,6 +598,7 @@ class WorkerSupervisor:
             self._take_resume_task()
         elif isinstance(event, HordeEvent) and event.kind in ("worker", "account"):
             await self._refresh_advertisement()
+            self._take_resume_task()  # the horde answered: a start it had postponed may go ahead
 
     async def _on_job_event(self, event: JobEvent) -> None:
         """Fold one terminal job into ``stats``, publish the snapshot and run the fault guard."""
@@ -626,11 +655,25 @@ class WorkerSupervisor:
             self._spawn(self._resume_start())
 
     async def _resume_start(self) -> None:
-        """Start the worker again after a coordinated restart; a refusal is logged, never raised."""
+        """Start the worker once an armed start is due; a refusal is logged, never raised.
+
+        A refusal that can pass — the advertisement is not ready at this moment, or the horde
+        did not answer — leaves the start armed for the next engine event or horde poll: a
+        launch while the engine still loads or the horde is down must not stay stopped
+        unnoticed. Only an exit ends it.
+        """
         try:
             await self.start_worker()
+        except HordeError as exc:
+            await self._postpone_start(f"the horde refused the start ({exc.status} {exc.rc})")
         except WorkerRefused as exc:
-            await self._bus.publish(LogEvent(level="warning", message=f"resume refused: {exc.reason}"))
+            if not self._exiting:
+                await self._postpone_start(exc.reason)
+
+    async def _postpone_start(self, reason: str) -> None:
+        """Keep an armed start armed and say on the worker why it did not go ahead yet."""
+        self._resume_when_ready = True
+        await self._set(self._state, f"waiting to start by itself: {reason}")
 
     # -- State changes (rule: one async _set) ----------------------------------------------------------
 

@@ -212,6 +212,66 @@ async def test_a_second_instance_on_the_same_directory_is_read_only(tmp_path: Pa
     first.lock.release()
 
 
+async def test_run_runtime_starts_the_worker_by_itself_when_asked(tmp_path: Path) -> None:
+    """``start_when_ready``: nothing calls start_worker, and the session still pops and submits.
+
+    Without it the worker stays stopped until something starts it (the tests above).
+    """
+    horde, basalt = FakeHorde(), ready_engine()
+    horde.add_worker(NAME)
+    horde.jobs.append({"id": "job-1", "model": "test-model", "payload": {"prompt": "Write a haiku.", "max_length": 16}})
+    basalt.raw_script.append(RawScript(pieces=["Rain", " on", " tin"], finish_reason="stop"))
+    runtime = build_runtime(
+        attached_settings(),
+        horde_key=KEY,
+        horde_transport=horde.transport,
+        basalt_transport=basalt.transport,
+        lock_path=tmp_path / "lock",
+        engine_interval_s=0.05,
+        start_when_ready=True,
+    )
+    assert runtime.start_when_ready
+    run = asyncio.create_task(run_runtime(runtime))
+    try:
+        await wait_until(lambda: len(horde.submitted) == 1)
+        assert runtime.worker.state == "online"
+    finally:
+        await runtime.worker.request_exit()
+        await asyncio.wait_for(run, 20)
+    assert runtime.worker.state == "maintenance"  # the exit path is the usual one
+
+
+async def test_the_launch_setting_never_starts_a_read_only_second_instance(tmp_path: Path) -> None:
+    """With the lock held by another instance the launch setting arms nothing: no pop is ever sent."""
+    horde, basalt = FakeHorde(), ready_engine()
+    common: dict[str, Any] = {
+        "horde_key": KEY,
+        "horde_transport": horde.transport,
+        "basalt_transport": basalt.transport,
+        "lock_path": tmp_path / "config" / "lock",
+        "engine_interval_s": 0.05,
+        "start_when_ready": True,
+    }
+    first = build_runtime(attached_settings(), **common)
+    second = build_runtime(attached_settings(), **common)
+    assert first.owns_instance and not second.owns_instance
+    run = asyncio.create_task(run_runtime(second))
+    try:
+        await wait_until(lambda: second.engine.state == "ready")
+        await asyncio.sleep(1.2)  # longer than the pop interval's settings minimum
+        assert second.worker.state == "stopped"
+        assert horde.pops == []
+        await second.worker.request_exit()
+        await asyncio.wait_for(run, 15)
+    finally:
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await first.horde.aclose()
+        await first.basalt.aclose()
+    assert horde.pops == []
+
+
 async def test_a_read_only_second_instance_never_launches_an_engine(tmp_path: Path) -> None:
     horde = FakeHorde()
     binary, config = tmp_path / "basalt.exe", tmp_path / "engine.json"
@@ -313,7 +373,7 @@ async def test_run_runtime_stops_the_engine_even_when_the_worker_loop_fails(
         engine_interval_s=0.05,
     )
 
-    async def broken_run() -> None:
+    async def broken_run(**_kwargs: Any) -> None:  # the signature of ``run``: keyword-only options
         await wait_until(lambda: len(spawner.handles) == 1)  # the engine is up and owned …
         raise RuntimeError("the worker loop itself failed")  # … when the worker loop itself dies
 

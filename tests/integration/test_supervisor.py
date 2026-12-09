@@ -849,6 +849,133 @@ async def test_a_managed_restart_drains_then_resumes(monkeypatch: pytest.MonkeyP
         await wait_until(lambda: h.sup.state == "online")
 
 
+# -- Launch-start: the worker starts by itself when the program runs -------------------------------
+
+
+def loading(h: Harness) -> None:
+    """The stub engine reports a model loading — with the facts a loading engine has."""
+    h.engine.state = "loading"
+    h.engine.facts = dataclasses.replace(h.engine.facts, loaded=False)
+
+
+def ready(h: Harness) -> None:
+    """The stub engine reports ready — with the facts a ready engine has.
+
+    The advertisement is derived again only when its inputs change, so a state change
+    without a facts change would leave the stale one in place (as it would in production).
+    """
+    h.engine.state = "ready"
+    h.engine.facts = dataclasses.replace(h.engine.facts, loaded=True)
+
+
+async def test_start_when_ready_starts_at_once_when_everything_is_ready() -> None:
+    """Engine ready, horde answering: the pop loop is up before the call returns."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        assert await h.sup.start_when_ready() is True
+        assert h.sup.state == "online"
+        await wait_until(lambda: len(h.timing.pop_times) >= 1)
+
+
+async def test_start_when_ready_waits_for_the_engine_and_needs_no_further_ask() -> None:
+    """The engine still loading: the start is armed, and the engine's ready event lets it go."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        loading(h)
+        assert await h.sup.start_when_ready() is True
+        await h.wait_idle()
+        assert h.sup.state == "stopped"
+        assert h.of(WorkerEvent)[-1].detail == "waiting to start by itself: cannot start: a model is loading"
+        assert h.timing.pop_times == []
+        await h.bus.publish(EngineEvent(state="loading", facts=h.engine.facts))
+        await h.wait_idle()
+        assert h.sup.state == "stopped"  # still loading: nothing starts
+        ready(h)
+        await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
+        await wait_until(lambda: h.sup.state == "online")
+        await wait_until(lambda: len(h.timing.pop_times) >= 1)
+
+
+async def test_an_explicit_stop_disarms_the_launch_start() -> None:
+    """Stopped by hand while it waits for the engine: the ready event starts nothing."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        loading(h)
+        await h.sup.start_when_ready()
+        await h.sup.stop_worker(maintenance=False)
+        ready(h)  # the engine the armed start was waiting for arrives …
+        await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
+        await h.wait_idle()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert h.sup.state == "stopped"  # … and starts nothing: the stop by hand disarmed it
+        assert h.timing.pop_times == []
+
+
+async def test_a_horde_outage_at_launch_is_retried_when_the_horde_answers() -> None:
+    """The horde unreachable at launch: the worker says so, and starts on the horde's next good poll."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        h.horde.down = True
+        assert await h.sup.start_when_ready() is True
+        await h.wait_idle()
+        assert h.sup.state == "stopped"
+        assert "the horde refused the start" in h.of(WorkerEvent)[-1].detail
+        h.horde.down = False
+        await h.bus.publish(HordeEvent(kind="worker", payload={}))  # what the monitor publishes on a good cycle
+        await wait_until(lambda: h.sup.state == "online")
+        await wait_until(lambda: len(h.timing.pop_times) >= 1)
+
+
+async def test_a_horde_outage_during_the_wait_is_retried_when_the_horde_answers() -> None:
+    """The horde fine at launch and down when the engine is ready: the due start is postponed, then retried."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        loading(h)
+        await h.sup.start_when_ready()  # refused before any horde call: the engine is loading
+        await h.wait_idle()
+        h.horde.down = True
+        ready(h)
+        await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
+        await wait_until(lambda: any("the horde refused the start" in event.detail for event in h.of(WorkerEvent)))
+        assert h.sup.state == "stopped"
+        assert h.sup._resume_when_ready is True  # postponed, not abandoned
+        h.horde.down = False
+        await h.bus.publish(HordeEvent(kind="worker", payload={}))
+        await wait_until(lambda: h.sup.state == "online")
+
+
+async def test_a_refused_manual_start_does_not_cancel_the_armed_one() -> None:
+    """Start pressed by hand while the engine loads: refused — and the armed start still fires."""
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        loading(h)
+        await h.sup.start_when_ready()
+        with pytest.raises(WorkerRefused):
+            await h.sup.start_worker()
+        assert h.sup._resume_when_ready is True  # the refusal by hand left the armed start alone
+        ready(h)
+        await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
+        await wait_until(lambda: h.sup.state == "online")
+
+
+async def test_start_when_ready_has_nothing_to_arm_without_a_key_or_the_lock() -> None:
+    """No key, or another instance owns the worker: False, and no start is left armed."""
+    async with harness(key=None) as h:
+        assert await h.sup.start_when_ready() is False
+        assert h.sup.state == "unconfigured"
+        assert h.worker_states() == []
+    async with harness(lock=False) as h:
+        h.horde.add_worker(NAME)
+        assert await h.sup.start_when_ready() is False
+        assert h.sup.state == "stopped"
+        await h.bus.publish(HordeEvent(kind="worker", payload={}))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert h.sup.state == "stopped"
+        assert h.timing.pop_times == []
+
+
 async def test_an_attached_restart_passes_straight_through() -> None:
     async with harness() as h:
         h.horde.add_worker(NAME)
