@@ -1,0 +1,164 @@
+"""Logs pane — the redacted session log with its level and text filters.
+
+The pane is a view over ``UiState.logs`` (the store's ring of ``LogEvent``);
+its controls (level filter, text filter, autoscroll) are local state. It posts
+no message. Every line passes :func:`basalt_worker.logsink.redact` before it is
+shown, so a secret that slipped into a log message never reaches the screen (G2).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from textual.app import ComposeResult
+from textual.containers import Horizontal
+from textual.widgets import Checkbox, Input, RichLog, Static
+
+from basalt_worker.logsink import redact
+from basalt_worker.tui.panes import Pane
+from basalt_worker.tui.store import UiState
+from basalt_worker.tui.widgets import HotZone
+
+__all__ = ["LogsPane"]
+
+#: Severity levels, low to high; the filter's cycle order starts at INFO.
+_LEVELS = ("debug", "info", "warning", "error")
+#: Index used for log levels outside :data:`_LEVELS` (treated as info).
+_DEFAULT_LEVEL_INDEX = 1
+#: At most this many lines are rendered per (re)build.
+_MAX_RENDER = 2000
+
+
+class LogsPane(Pane):
+    """The session log: level filter, text filter, autoscroll, and the redacted lines."""
+
+    NAME = "logs"
+    TITLE = "Log"
+
+    DEFAULT_CSS = """
+    #log-controls {
+        width: 1fr;
+    }
+    #level {
+        width: auto;
+    }
+    #filter {
+        width: 1fr;
+    }
+    #autoscroll {
+        width: auto;
+    }
+    """
+
+    def __init__(self, log_path: Path | None = None, *, id=None) -> None:  # noqa: A002 - Textual's widget signature
+        """Create the logs pane.
+
+        Args:
+            log_path: The session's log file, named in the hint line; ``None``
+                when this session writes no file.
+            id: Optional DOM id.
+        """
+        super().__init__(id=id)
+        self.log_path = log_path
+        # Local control state (the pane posts no message).
+        self._min_level = "info"
+        self._filter_text = ""
+        self._autoscroll = True
+        self._state: UiState | None = None
+        self._last_shown: object | None = None  # the newest LogEvent consumed from state.logs
+
+    # --- composition ---------------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        with Horizontal(classes="row", id="log-controls"):
+            yield HotZone(f"Level: {self._min_level.upper()}", id="level")
+            yield Input(placeholder="filter…", id="filter")
+            yield Checkbox("Follow", value=True, id="autoscroll")
+        yield Static(self._hint_text(), id="log-hint", classes="muted")
+        yield RichLog(wrap=True, highlight=False, id="log", classes="grow")
+
+    def _hint_text(self) -> str:
+        """The hint line: the log file's path, or the no-file sentence."""
+        if self.log_path is None:
+            return "No log file in this session"
+        return f"Log file: {self.log_path}"
+
+    # --- state ---------------------------------------------------------------------
+
+    def render_state(self, state: UiState) -> None:
+        """Append the log lines that are new since the last call and pass both filters."""
+        self._state = state
+        new = self._new_events()
+        if new:
+            self._last_shown = new[-1]
+        log = self.query_one("#log", RichLog)
+        for event in new[-_MAX_RENDER:]:
+            if self._passes(event):
+                self._write(log, self._line(event))
+
+    def _new_events(self) -> list:
+        """The events of ``state.logs`` newer than the last one this pane showed.
+
+        The ring may have dropped everything since: then everything left is new.
+        """
+        if self._state is None:
+            return []
+        events = list(self._state.logs)
+        if self._last_shown is None:
+            return events
+        for index in range(len(events) - 1, -1, -1):
+            if events[index] is self._last_shown:
+                return events[index + 1 :]
+        return events
+
+    # --- filters -------------------------------------------------------------------
+
+    def _passes(self, event) -> bool:
+        """True when the event's level is at or above the chosen one and its message matches the text filter."""
+        severity = _LEVELS.index(event.level) if event.level in _LEVELS else _DEFAULT_LEVEL_INDEX
+        if severity < _LEVELS.index(self._min_level):
+            return False
+        return self._filter_text.casefold() in event.message.casefold()
+
+    def _line(self, event) -> str:
+        """One rendered line: ``<LEVEL> <message>``, the message redacted."""
+        return f"{event.level.upper()} {redact(event.message)}"
+
+    def _rebuild(self) -> None:
+        """Clear the view and rewrite every stored line that passes both filters."""
+        log = self.query_one("#log", RichLog)
+        log.clear()
+        if self._state is None:
+            return
+        for event in list(self._state.logs)[-_MAX_RENDER:]:
+            if self._passes(event):
+                self._write(log, self._line(event))
+
+    def _write(self, log: RichLog, line: str) -> None:
+        """Write one line, scrolling to the end only when autoscroll is on."""
+        log.write(line, scroll_end=self._autoscroll)
+
+    # --- control handlers (local state; no messages posted) --------------------------
+
+    def on_hot_zone_selected(self, event: HotZone.Selected) -> None:
+        """Cycle the level filter (DEBUG → INFO → WARNING → ERROR → DEBUG) and rewrite the view."""
+        if event.hot_zone.id != "level":
+            return
+        index = _LEVELS.index(self._min_level)
+        self._min_level = _LEVELS[(index + 1) % len(_LEVELS)]
+        event.hot_zone.update(f"Level: {self._min_level.upper()}")
+        self._rebuild()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Track the text filter and rewrite the view."""
+        if event.input.id != "filter":
+            return
+        self._filter_text = event.value
+        self._rebuild()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        """Track autoscroll; no rewrite (later writes follow the new setting)."""
+        if event.checkbox.id != "autoscroll":
+            return
+        self._autoscroll = event.value
