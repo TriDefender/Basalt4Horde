@@ -137,7 +137,9 @@ class WorkerDelete(BridgeMessage):
 class Refresh(BridgeMessage):
     """Ask the shell to refresh one pane (or everything with ``"all"``)."""
 
-    handler = "refresh"
+    # Not "refresh": the handlers are methods of the App, and that name is Widget.refresh,
+    # which Textual itself calls to repaint.
+    handler = "refresh_sections"
 
     def __init__(self, section: str = "all") -> None:
         if section not in REFRESH_SECTIONS:

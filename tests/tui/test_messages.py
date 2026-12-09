@@ -34,7 +34,7 @@ EXPECTED_HANDLERS: dict[str, str] = {
     "WorkerMaintenance": "worker_maintenance",
     "WorkerInfoSave": "worker_info_save",
     "WorkerDelete": "worker_delete",
-    "Refresh": "refresh",
+    "Refresh": "refresh_sections",
     "CardOverride": "card_override",
     "SettingsSave": "settings_save",
     "FirstRunDone": "first_run_done",
@@ -220,6 +220,17 @@ def test_two_equal_messages_are_distinct_instances() -> None:
 
 
 # --- exports --------------------------------------------------------------------
+
+
+def test_no_handler_name_shadows_a_textual_app_or_widget_member() -> None:
+    """The handlers become methods of the App: a name such as ``refresh`` would be Widget.refresh,
+    which Textual itself calls to repaint, and every repaint would land in a message handler."""
+    from textual.app import App
+    from textual.widget import Widget
+
+    taken = set(dir(App)) | set(dir(Widget))
+    shadows = [cls.__name__ for cls in all_subclasses(BridgeMessage) if cls.handler in taken]
+    assert shadows == []
 
 
 def test_all_matches_the_public_names_of_the_module() -> None:
