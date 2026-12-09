@@ -246,6 +246,8 @@ class BridgeApp(App[None]):
         log_path: The session's log file, shown by the Logs pane's hint line.
         runtime: A composed runtime; given, :func:`~basalt_worker.runtime.run_runtime`
             runs it in a worker and the app exits when it returns.
+        first_run: Open on the Settings pane instead of the Dashboard — the entry point
+            sets it when no horde key resolved: nothing can work until one is given.
     """
 
     CSS_PATH = "theme.tcss"
@@ -355,6 +357,7 @@ class BridgeApp(App[None]):
         save_settings: Callable[[Settings], None] | None = None,
         log_path: Path | None = None,
         runtime: Any = None,
+        first_run: bool = False,
     ) -> None:
         super().__init__()
         self.title = "BasaltWorker"
@@ -367,7 +370,7 @@ class BridgeApp(App[None]):
         self._log_path = log_path
         self._runtime = runtime
         self._unsubscribe_bus: Callable[[], None] | None = None
-        self._current_pane_name = "dashboard"
+        self._current_pane_name = "settings" if first_run else "dashboard"
         self._pane_widget: Pane | None = None
         self._quit_requested = False
         self._flow_busy = False

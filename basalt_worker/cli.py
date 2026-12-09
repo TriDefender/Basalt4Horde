@@ -161,6 +161,7 @@ async def serve() -> int:
         save_settings=save_settings,
         log_path=log_path,
         runtime=runtime,
+        first_run=horde_key is None,  # no key yet: the interface opens on Settings, where the first run begins
     )
 
     loop = asyncio.get_running_loop()

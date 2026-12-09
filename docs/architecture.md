@@ -254,6 +254,7 @@ one parent on different edges do not overlap.
 | The runtime imports no Textual; the store imports no Textual | the import graph; a test that imports the store in a fresh interpreter |
 | Prompts are never logged; no secret is written to disk unredacted | the runners' events carry ids and lengths only; `logsink.redact` |
 | A job's text exists in memory only while prompts are shown, and never in an event | `WorkerSupervisor.set_show_prompts` (forgets at once when turned off); `BridgeApp.job_text` is the one way the interface reads it |
+| Without a horde key the interface opens on Settings, where the first run begins | `cli.serve` (`first_run`); `tests/integration/test_serve.py` |
 | A launched worker works: it starts by itself, and only a stop by hand keeps it stopped | `WorkerSupervisor.start_when_ready`; `tests/integration/test_serve.py` |
 | One dialog flow at a time | `BridgeApp._dialog_flow`; `tests/tui/test_app.py` |
 | The shell's header and footer are never covered; every interactive widget is visible | `tests/tui/layout.py`, `tests/tui/test_app.py` |

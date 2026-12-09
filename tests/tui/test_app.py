@@ -278,6 +278,20 @@ async def test_every_bridge_message_reaches_exactly_its_handler(monkeypatch: pyt
 # --------------------------------------------------------------------------- #
 
 
+async def test_the_interface_opens_on_settings_on_a_first_run_and_on_the_dashboard_otherwise() -> None:
+    """Without a horde key nothing can work: the entry point opens on Settings, where the first run begins."""
+    app = build_app()
+    async with app.run_test(size=(80, 24)):
+        assert app.current_pane == "dashboard"
+        assert app.current_pane_widget.NAME == "dashboard"
+    first = BridgeApp(store=Store(demo_settings()), first_run=True)
+    async with first.run_test(size=(80, 24)):
+        assert first.current_pane == "settings"
+        assert first.current_pane_widget.NAME == "settings"
+        assert first.query_one("#nav-settings", ClickableRow).has_class("selected")
+        assert_layout(first)
+
+
 async def test_clicking_every_sidebar_row_switches_the_pane_and_selects_it() -> None:
     """Each nav row opens its pane; the selected highlight follows exactly one row."""
     app = build_app()

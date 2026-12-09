@@ -217,6 +217,31 @@ async def test_serve_as_a_second_instance_is_read_only_and_exits_from_the_signal
     assert pop_attempts(harness.horde) == []
 
 
+async def test_serve_without_a_key_opens_on_settings_and_never_calls_the_horde(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_horde_env: None
+) -> None:
+    """A first run: no key anywhere — the interface opens on Settings, the worker is unconfigured, the horde hears nothing."""
+    harness = Harness()
+    harness.install(tmp_path, monkeypatch)
+    save_secrets(Secrets(horde_api_key=None, basalt_api_key=ENGINE_KEY))  # no key in the file either
+    task = await start(harness)
+    app = harness.app
+    try:
+        assert app.current_pane == "settings"
+        await asyncio.sleep(1.3)  # longer than the pop interval's settings minimum
+        assert app._store.state.worker_state == "unconfigured"
+        assert harness.horde.calls == []
+        assert harness.guards["signal"] is not None
+        harness.guards["signal"]()
+        code = await asyncio.wait_for(task, 20)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert code == 0
+    assert harness.horde.calls == []
+
+
 async def test_serve_refuses_a_broken_settings_file_before_anything_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

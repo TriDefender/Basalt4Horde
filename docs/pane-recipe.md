@@ -102,6 +102,11 @@ Log pane does.
 
 **Panes define no key bindings.** Every key is the shell's and is listed by the Help
 pane; a pane's controls are reached with the focus and enter/space, or with the mouse.
+
+**A first run opens on Settings.** Without a horde key the shell opens the Settings
+pane instead of the Dashboard. The Settings pane leads with its first-run section
+whenever `state.worker_state == "unconfigured"`: the API key, the worker name, the
+engine mode.
 ## 5. Testing recipe
 
 In `tests/tui/test_<pane>.py`, drive a real app like the shell does:
