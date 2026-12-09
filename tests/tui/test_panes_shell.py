@@ -34,7 +34,7 @@ from tests.tui.layout import assert_layout
 ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts" / "panes-shell"
 THEME_PATH = "../../basalt_worker/tui/theme.tcss"
 
-STUB_NAMES = ("engine", "engine_config", "model_card", "settings")  # every pane still a stub
+STUB_NAMES = ("engine", "settings")  # both panes remain intentionally unbuilt
 
 TITLES = {
     "dashboard": "Dashboard",
@@ -42,7 +42,7 @@ TITLES = {
     "jobs": "Jobs",
     "worker": "Worker",
     "engine": "Engine",
-    "engine_config": "Engine config",
+    "engine_config": "Engine config & weights",
     "model_card": "Model card",
     "settings": "Settings",
     "logs": "Log",
@@ -65,6 +65,8 @@ class PaneApp(App[None]):
         cls = pane_class(name)
         if cls is LogsPane:
             self.pane = LogsPane(log_path, id="pane-under-test")  # default: no file, no machine path anywhere (G6)
+        elif name == "engine_config":
+            self.pane = cls()
         else:
             self.pane = cls(id="pane-under-test")
 

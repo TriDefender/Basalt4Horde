@@ -1120,8 +1120,8 @@ def test_demo_store_is_deterministic_and_populated() -> None:
     assert store_a.state.session == store_b.state.session
     states = (first, second)
     jobs = list(first.jobs)
-    assert [row.state for row in jobs] == ["submitted", "submitted", "faulted"]
-    assert [row.kind for row in jobs] == ["prompt", "chat", "chat"]
+    assert [row.state for row in jobs] == ["submitted", "submitted", "faulted", "running"]
+    assert [row.kind for row in jobs] == ["prompt", "chat", "chat", "chat"]
     assert jobs[0].reward == 12.5 and jobs[1].reward == 25.0
     assert jobs[2].fault_reason == "generation_error"
     assert first.session["kudos_total"] == 37.5
