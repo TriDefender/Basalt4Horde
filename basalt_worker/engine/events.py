@@ -58,3 +58,21 @@ class AlertEvent(Event):
 class LogEvent(Event):
     level: str = "info"  # debug|info|warning|error
     message: str = ""
+
+
+@dataclass(slots=True)
+class WorkerEvent(Event):
+    """The worker's own state, published on every change of :data:`basalt_worker.engine.ports.WORKER_STATES`."""
+
+    state: str = "unconfigured"  # unconfigured|stopped|starting|online|draining|maintenance|blocked|error
+    detail: str = ""  # why: the maintenance message, the horde's refusal, "engine is down", ...
+
+
+@dataclass(slots=True)
+class CardEvent(Event):
+    """The worker's advertisement as it stands right now, published on every rebuild of the model card."""
+
+    card: Any = None  # core.model_card.ModelCard
+    pop_body: dict[str, Any] = field(default_factory=dict)
+    ready: bool = False  # a pop may be sent right now
+    reason: str = ""  # why not, for the Dashboard ("engine is down", "no model loaded", ...)
