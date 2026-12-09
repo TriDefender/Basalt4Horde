@@ -68,9 +68,9 @@ def test_none_empty_and_empty_list_values_are_omitted() -> None:
     assert request["rep_pen"] == 1.1
 
 
-def test_top_p_at_or_above_one_is_omitted_below_one_is_kept() -> None:
+def test_top_p_at_one_is_omitted_and_past_one_is_clipped() -> None:
     assert "top_p" not in _build({"top_p": 1.0}).request
-    assert "top_p" not in _build({"top_p": 1.5}).request
+    assert _build({"top_p": 1.5}).request["top_p"] == 1
     assert _build({"top_p": 0.99}).request["top_p"] == 0.99
 
 
@@ -119,27 +119,28 @@ def test_trim_stop_only_enters_when_the_engine_keeps_the_stop() -> None:
     assert request["trim_stop"] is False
 
 
-def test_wide_top_k_stays_when_no_list_filter_is_on() -> None:
+def test_wide_top_k_is_clipped_to_64_even_without_a_filter() -> None:
     build = _build({"top_k": 200})
-    assert build.request["top_k"] == 200
-    assert build.dropped == []
-
-
-def test_top_k_zero_is_clamped_when_tfs_is_on() -> None:
-    build = _build({"tfs": 0.5, "top_k": 0})
     assert build.request["top_k"] == 64
-    assert build.dropped == ["top_k=0 clamped to 64 (the tfs need top_k 1..64)"]
+    assert build.dropped == ["top_k=200 clamped to 64"]
+
+
+def test_top_k_below_one_is_clipped_to_one() -> None:
+    build = _build({"tfs": 0.5, "top_k": 0})
+    assert build.request["top_k"] == 1
+    assert build.dropped == ["top_k=0 clamped to 1"]
 
 
 def test_top_k_above_64_is_clamped_when_dynatemp_is_on() -> None:
     build = _build({"dynatemp_min": 0.7, "dynatemp_max": 1.2, "top_k": 128})
     assert build.request["top_k"] == 64
-    assert build.dropped == ["top_k=128 clamped to 64 (the dynatemp need top_k 1..64)"]
+    assert build.dropped == ["top_k=128 clamped to 64"]
 
 
 def test_clamp_note_names_every_filter_that_is_on() -> None:
     build = _build({"tfs": 0.5, "smoothing_factor": 0.5, "top_k": 0})
-    assert build.dropped == ["top_k=0 clamped to 64 (the tfs, smoothing need top_k 1..64)"]
+    assert build.request["top_k"] == 1
+    assert build.dropped == ["top_k=0 clamped to 1"]
 
 
 def test_valid_top_k_stays_even_when_a_filter_is_on() -> None:
@@ -148,23 +149,27 @@ def test_valid_top_k_stays_even_when_a_filter_is_on() -> None:
     assert build.dropped == []
 
 
-def test_absent_top_k_is_not_clamped_even_when_a_filter_is_on() -> None:
+def test_absent_top_k_is_set_when_a_filter_is_on() -> None:
+    """The engine reads a missing top_k as 0 and then refuses the filter. Set 64 instead of faulting."""
     build = _build({"tfs": 0.5})
-    assert "top_k" not in build.request
-    assert build.dropped == []
+    assert build.request["top_k"] == 64
+    assert build.dropped == ["top_k=absent clamped to 64 (the tfs need top_k 1..64)"]
 
 
-def test_xtc_threshold_alone_never_triggers_the_clamp() -> None:
+def test_xtc_threshold_alone_does_not_invent_a_top_k_but_a_wide_one_is_still_clipped() -> None:
     build = _build({"xtc_threshold": 0.1, "top_k": 200})
-    assert build.request["top_k"] == 200
-    assert build.dropped == []
+    assert build.request["top_k"] == 64
+    assert "top_k" not in _build({"xtc_threshold": 0.1}).request
 
 
-def test_unparseable_top_k_does_not_clamp() -> None:
-    # int() fails -> the value is treated as already on the narrow path and left alone.
+def test_unparseable_top_k_is_dropped_and_the_filter_gets_the_narrow_path() -> None:
+    """A non-integer top_k is a 400. Drop it, then put the filter on top_k 64."""
     build = _build({"tfs": 0.5, "top_k": "wide"})
-    assert build.request["top_k"] == "wide"
-    assert build.dropped == []
+    assert build.request["top_k"] == 64
+    assert build.dropped == [
+        "top_k=wide (engine accepts an integer)",
+        "top_k=absent clamped to 64 (the tfs need top_k 1..64)",
+    ]
 
 
 def test_more_samplers_false_pops_the_on_keys_with_a_note_each() -> None:
@@ -203,18 +208,44 @@ def test_more_samplers_false_pops_every_dynatemp_and_smoothing_key_individually(
 
 def test_more_samplers_true_and_none_keep_the_keys() -> None:
     payload = {"tfs": 0.5, "top_a": 0.2}
-    assert _build(payload, more_samplers=True).dropped == []
-    assert _build(payload, more_samplers=None).dropped == []
-    assert _build(payload, more_samplers=True).request["tfs"] == 0.5
+    kept = _build(payload, more_samplers=True)
+    assert kept.request["tfs"] == 0.5 and kept.request["top_a"] == 0.2
+    assert kept.request["top_k"] == 64  # absent top_k would make the engine refuse the pair
+    assert _build(payload, more_samplers=None).request["tfs"] == 0.5
 
 
-def test_clamped_top_k_is_reported_before_the_more_samplers_pops() -> None:
+def test_a_backend_without_more_samplers_drops_the_filter_and_clips_top_k() -> None:
+    """The filter is removed. top_k below 1 is still clipped to 1, so the engine is not asked for 0."""
     build = _build({"tfs": 0.5, "top_k": 0}, more_samplers=False)
-    assert build.request["top_k"] == 64
+    assert "tfs" not in build.request
+    assert build.request["top_k"] == 1
     assert build.dropped == [
-        "top_k=0 clamped to 64 (the tfs need top_k 1..64)",
         "tfs (the backend has no --more-samplers)",
+        "top_k=0 clamped to 1",
     ]
+
+
+def test_an_out_of_range_value_is_clipped_to_the_engine_bound() -> None:
+    """Above the ceiling becomes the ceiling, below the floor the floor. The job is not faulted."""
+    build = _build(
+        {
+            "temperature": -1,
+            "min_p": 1.5,
+            "xtc_threshold": 0.9,
+            "dynatemp_min": 2.0,
+            "dynatemp_max": 0.5,
+            "tfs": 0.5,
+            "top_k": 32,
+        }
+    )
+    request = build.request
+    assert request["temperature"] == 0
+    assert request["min_p"] == 1
+    assert request["xtc_threshold"] == 0.5
+    assert request["dynatemp_min"] == 0.5 and request["dynatemp_max"] == 0.5
+    assert request["tfs"] == 0.5 and request["top_k"] == 32
+    assert any(note.startswith("temperature=-1 clamped to 0") for note in build.dropped)
+    assert any("min must not exceed max" in note for note in build.dropped)
 
 
 def test_unsupported_sampler_notes_land_in_dropped() -> None:

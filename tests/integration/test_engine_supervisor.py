@@ -309,7 +309,6 @@ async def test_managed_run_launches_once_with_exact_plan_and_key_file(tmp_path: 
         config=rig.config_path,
         url=rig.settings.engine.url,
         python=rig.settings.engine.python,
-        more_samplers=rig.settings.engine.more_samplers,
         api_key=True,
         work_dir=rig.work_dir,
     )

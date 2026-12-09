@@ -104,7 +104,7 @@ class EngineSettings(BaseModel):
     config_dirs: list[str] = Field(default_factory=list)
     model_dirs: list[str] = Field(default_factory=list)
     active_config: str | None = None
-    more_samplers: bool = True
+    more_samplers: bool = True  # launch ignores this: a managed start always passes --more-samplers on
     auto_restart: bool = True
     start_timeout_s: float = Field(default=900.0, ge=10)
 

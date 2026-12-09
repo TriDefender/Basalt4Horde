@@ -48,7 +48,7 @@ settings:
 <basalt binary> serve --config <engine.active_config>
               [--python <engine.python>]          # only when the setting is non-empty
               [--port <port>]                     # only when the URL's port ≠ 8080 (DEFAULT_PORT)
-              [--more-samplers on]                # when engine.more_samplers (default true)
+              --more-samplers on                  # always: the horde sends these samplers
               [--api-key-file <workdir>/basalt-api-key]
 ```
 

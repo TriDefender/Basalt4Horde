@@ -111,16 +111,17 @@ def build_launch_plan(
     config: Path,
     url: str,
     python: str | None = None,
-    more_samplers: bool = True,
     api_key: bool = False,
     work_dir: Path,
 ) -> LaunchPlan:
     """The managed-mode ``basalt serve`` command line plus the child env overrides.
 
     Flags mirror Basalt's own CLI: ``--python`` only when given, ``--port`` only when the
-    URL's port differs from Basalt's default, ``--more-samplers on`` by default, and
-    ``--api-key-file`` pointing inside ``work_dir`` — the key value itself never appears
-    in the plan (G2). The env merges over ``os.environ`` at spawn time.
+    URL's port differs from Basalt's default, and ``--api-key-file`` pointing inside
+    ``work_dir`` — the key value itself never appears in the plan (G2). ``--more-samplers
+    on`` is always present: the horde sends those samplers, and the engine's flag is
+    ``on``/``off`` (``true`` is rejected and the process would not start). The env merges
+    over ``os.environ`` at spawn time.
     """
     argv = [str(binary), "serve", "--config", str(config)]
     if python:
@@ -128,8 +129,7 @@ def build_launch_plan(
     port = url_port(url)
     if port != DEFAULT_PORT:
         argv += ["--port", str(port)]
-    if more_samplers:
-        argv += ["--more-samplers", "on"]
+    argv += ["--more-samplers", "on"]
     if api_key:
         argv += ["--api-key-file", str(work_dir / KEY_FILE_NAME)]
     return LaunchPlan(argv=argv, env={"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})

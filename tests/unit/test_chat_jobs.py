@@ -125,6 +125,15 @@ def test_sampling_parameters_forwarded_with_negatives() -> None:
     assert build({}).request.keys() & sample_keys == set()
 
 
+def test_an_out_of_range_sampling_value_is_clipped_and_a_non_number_is_dropped() -> None:
+    """A negative temperature becomes 0. A word is not a number, so it cannot be clipped."""
+    built = build({"temperature": -1, "top_p": 1.5, "frequency_penalty": "nope"})
+    assert built.request["temperature"] == 0
+    assert built.request["top_p"] == 1
+    assert "frequency_penalty" not in built.request
+    assert any(note.startswith("temperature=-1 clamped to 0") for note in built.dropped)
+
+
 def test_stop_sequence_filters_empty_and_cuts_at_four() -> None:
     stops = ["a", "", "b", "c", "d", "e", ""]
     built = build({"stop_sequence": stops})

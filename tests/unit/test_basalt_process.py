@@ -188,15 +188,15 @@ def test_build_launch_plan_custom_port_python_and_api_key_file(tmp_path: Path) -
     ]
 
 
-def test_build_launch_plan_more_samplers_off_drops_the_flag(tmp_path: Path) -> None:
+def test_build_launch_plan_always_asks_for_more_samplers(tmp_path: Path) -> None:
+    """The horde sends these samplers, so a launch cannot omit the flag (the engine's word is on, not true)."""
     plan = build_launch_plan(
         binary=tmp_path / "b",
         config=tmp_path / "c",
         url="http://127.0.0.1:8080",
-        more_samplers=False,
         work_dir=tmp_path,
     )
-    assert "--more-samplers" not in plan.argv
+    assert plan.argv[plan.argv.index("--more-samplers") + 1] == "on"
 
 
 def test_build_launch_plan_default_port_omits_the_flag(tmp_path: Path) -> None:

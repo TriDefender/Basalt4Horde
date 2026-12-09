@@ -15,6 +15,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from basalt_worker.core.samplers import clamp_samplers
+
 EFFORT_MAP: dict[str, str] = {"minimal": "low", "xhigh": "max"}  # horde effort -> Basalt effort
 STOP_LIMIT = 4  # OpenAI `stop` list cap (the horde chat cap is also 4)
 VALID_FINISH: tuple[str, ...] = ("stop", "length", "content_filter", "tool_calls")
@@ -85,8 +87,9 @@ def build_chat_request(
     `messages` is the caller-fetched list (e.g. from a signed messages_url) and
     beats the payload's own messages; None means payload["messages"] or []. On a
     non-vision engine image parts are stripped. Sampling parameters are forwarded
-    faithfully (a negative penalty means "reward" in OpenAI's semantics); stop
-    sequences beyond four are cut and reported in `dropped`.
+    when the engine accepts them (a negative penalty means "reward"); a value past
+    the engine's range is clipped to that bound. Stop sequences
+    beyond four are cut and reported in `dropped`.
     """
     if messages is None:
         messages = payload.get("messages") or []
@@ -101,7 +104,7 @@ def build_chat_request(
     for name in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
         if payload.get(name) is not None:
             request[name] = payload[name]
-    dropped: list[str] = []
+    dropped = clamp_samplers(request)
     if payload.get("stop_sequence"):
         stops = [s for s in payload["stop_sequence"] if s]
         request["stop"] = stops[:STOP_LIMIT]

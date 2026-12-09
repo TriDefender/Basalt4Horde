@@ -18,7 +18,8 @@ from basalt_worker.core.samplers import (
     MORE_SAMPLERS_KEYS,
     RAW_PASSTHROUGH,
     STOP_LIMIT,
-    TOP_K_NARROW,
+    clamp_samplers,
+    ensure_narrow_top_k,
     more_sampler_keys,
     unsupported_sampler_notes,
 )
@@ -61,8 +62,10 @@ def build_raw_request(
     `prompt` is the already-adapted prompt and always wins over `payload["prompt"]`;
     `seed` is the worker's own choice and must land in 1..2**31 - 1 (ValueError
     otherwise); `max_length` is clamped to 16..`max_length_cap` (80 when unset). The
-    optional samplers are clamped onto the narrow top_k path only when one of them is
-    actually on, and are popped entirely when the backend runs without --more-samplers.
+    A value past the engine's range is clipped to that bound (top_k above 64 becomes 64,
+    below 1 becomes 1). Optional samplers that stay on and have no top_k get top_k 64,
+    because a missing top_k is 0 to the engine and that combination faults. They are
+    popped entirely when the backend runs without --more-samplers.
     """
     if not 1 <= seed <= _SEED_MAX:
         raise ValueError(f"seed must be in 1..{_SEED_MAX}, got {seed}")
@@ -75,8 +78,8 @@ def build_raw_request(
         value = payload.get(name)
         if value is None or value == "" or value == []:
             continue
-        if name == "top_p" and value >= 1.0:
-            continue  # 1 = off; omit
+        if name == "top_p" and value == 1:
+            continue  # exactly 1 is off; a value past 1 is clipped to 1 below
         if name == "rep_pen_range" and value == 0:
             continue  # 0: the engine widens the window itself
         request[name] = value
@@ -88,21 +91,15 @@ def build_raw_request(
             dropped.append(f"stop_sequence cut to its first four of {len(stops)}")
     if engine_keeps_stop:
         request["trim_stop"] = False  # the engine then keeps the stop string in the text
-    names = more_sampler_keys(request)
-    top_k = request.get("top_k")
-    if names and top_k is not None:
-        try:
-            tk = int(top_k)
-        except (TypeError, ValueError):
-            tk = TOP_K_NARROW
-        if tk <= 0 or tk > TOP_K_NARROW:
-            request["top_k"] = TOP_K_NARROW
-            dropped.append(
-                f"top_k={top_k} clamped to {TOP_K_NARROW} (the {', '.join(names)} need top_k 1..{TOP_K_NARROW})"
-            )
     if more_samplers is False:
         for name in MORE_SAMPLERS_KEYS:
             if request.pop(name, None) is not None:
                 dropped.append(f"{name} (the backend has no --more-samplers)")
+    dropped.extend(clamp_samplers(request))
+    if more_samplers is not False:
+        # Kept samplers must sit on the narrow path, or the engine refuses the combination.
+        note = ensure_narrow_top_k(request, more_sampler_keys(request))
+        if note is not None:
+            dropped.append(note)
     dropped.extend(unsupported_sampler_notes(payload))
     return RawBuild(request=request, stops=stops[:STOP_LIMIT], dropped=dropped, think_budget=think_budget)
