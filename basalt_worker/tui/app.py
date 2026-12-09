@@ -41,6 +41,7 @@ from basalt_worker.config.settings import CardOverrideSettings, Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
 from basalt_worker.engine.events import AlertEvent, Event, LogEvent
 from basalt_worker.engine.ports import EngineError, SupervisorPort, WorkerRefused
+from basalt_worker.tui.levels import engine_pill_level, worker_pill_level
 from basalt_worker.tui.messages import (
     PANE_NAMES,
     AlertDismiss,
@@ -72,29 +73,6 @@ ResultT = TypeVar("ResultT")
 
 #: The smallest terminal the interface is laid out for; below it the overlay takes over.
 MIN_SIZE = (80, 24)
-
-#: Pill level per worker state (:data:`~basalt_worker.engine.ports.WORKER_STATES`).
-_WORKER_PILL_LEVELS: dict[str, str] = {
-    "unconfigured": "muted",
-    "stopped": "neutral",
-    "starting": "info",
-    "online": "ok",
-    "draining": "info",
-    "maintenance": "warn",
-    "blocked": "error",
-    "error": "error",
-}
-
-#: Pill level per engine state (``adapters.engine_facts`` states).
-_ENGINE_PILL_LEVELS: dict[str, str] = {
-    "unknown": "muted",
-    "down": "error",
-    "starting": "info",
-    "loading": "info",
-    "ready": "ok",
-    "asleep": "neutral",
-    "error": "error",
-}
 
 #: The sidebar's key hint per pane position: ``1``…``9`` for the first nine panes, ``0`` for the tenth.
 _PANE_KEYS: tuple[str, ...] = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
@@ -490,12 +468,8 @@ class BridgeApp(App[None]):
         """Bring the header (name, pills, kudos), the sidebar selection and the pane up to date."""
         state = self._store.state
         self.query_one("#worker-name", Static).update(escape(self.settings.worker.name))
-        self.query_one("#worker-pill", Pill).set(
-            state.worker_state, _WORKER_PILL_LEVELS.get(state.worker_state, "neutral")
-        )
-        self.query_one("#engine-pill", Pill).set(
-            state.engine_state, _ENGINE_PILL_LEVELS.get(state.engine_state, "neutral")
-        )
+        self.query_one("#worker-pill", Pill).set(state.worker_state, worker_pill_level(state.worker_state))
+        self.query_one("#engine-pill", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
         self.query_one("#kudos", Static).update(_kudos_text(state.session))
         for name in PANE_NAMES:
             self.query_one(f"#nav-{name}", ClickableRow).set_selected(name == self._current_pane_name)

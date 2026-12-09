@@ -139,7 +139,8 @@ class FakeSupervisor:
 
     async def job_payload(self, job_id: str) -> dict[str, Any] | None:
         self.calls.append(("job_payload", {"job_id": job_id}))
-        return dict(self.payloads.get(job_id)) if self.shown else None
+        payload = self.payloads.get(job_id)  # as the real supervisor: None for a job it did not keep
+        return dict(payload) if self.shown and payload is not None else None
 
     async def reload_settings(self, settings: Settings) -> None:
         self.calls.append(("reload_settings", {"settings": settings}))

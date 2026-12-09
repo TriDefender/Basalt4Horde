@@ -34,7 +34,7 @@ from tests.tui.layout import assert_layout
 ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts" / "panes-shell"
 THEME_PATH = "../../basalt_worker/tui/theme.tcss"
 
-STUB_NAMES = ("dashboard", "horde", "jobs", "worker", "engine", "engine_config", "model_card", "settings")
+STUB_NAMES = ("engine", "engine_config", "model_card", "settings")  # every pane still a stub
 
 TITLES = {
     "dashboard": "Dashboard",
