@@ -21,12 +21,13 @@ from basalt_worker.adapters.basalt_client import BasaltClient, BasaltError
 from basalt_worker.adapters.horde_client import HordeClient, HordeError, ProgressAck
 from basalt_worker.config.settings import Settings, WorkerSettings
 from basalt_worker.core.faults import FaultReason
-from basalt_worker.engine import capabilities
+from basalt_worker.engine import capabilities, submit
 from basalt_worker.engine.bus import EventBus
 from basalt_worker.engine.capabilities import Capabilities
 from basalt_worker.engine.events import Event, JobEvent, LogEvent
 from basalt_worker.engine.job_chat import PROGRESS_INTERVAL_S, classify_fault, run_chat_job
 from basalt_worker.engine.jobs_types import JobContext, Outcome
+from basalt_worker.engine.submit import SUBMIT_ATTEMPTS
 from tests.contract.fake_basalt import ChatScript, FakeBasalt
 from tests.contract.fake_horde import FakeHorde
 
@@ -66,6 +67,22 @@ class ProgressSpy:
 
     async def submit(self, body: dict[str, Any]) -> float | None:
         return await self.inner.submit(body)
+
+
+class FlakySubmitHorde:
+    """Duck-typed HordeClient wrapper recording submit attempts: the scripted leading entries
+    raise, the rest forward (the submit counterpart of ``ProgressSpy``)."""
+
+    def __init__(self, inner: HordeClient, errors: list[HordeError]) -> None:
+        self.inner = inner
+        self.errors = list(errors)
+        self.attempts = 0
+
+    async def submit(self, body: dict[str, Any]) -> float | None:
+        self.attempts += 1
+        if not self.errors:
+            return await self.inner.submit(body)
+        raise self.errors.pop(0)
 
 
 class Rig:
@@ -637,6 +654,43 @@ async def test_never_popped_job_is_abandoned() -> None:
     assert outcome.reward is None
     assert r.fake_horde.submitted == []
     assert r.job_events()[-1].kind == "abandoned"
+
+
+async def test_a_transient_503_submit_is_retried_and_then_submitted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(submit, "SUBMIT_BACKOFF_S", (0.0, 0.0, 0.0, 0.0))  # no real waiting in tests
+    async with Rig() as r:
+        r.fake_basalt.chat_script.append(ChatScript(deltas=[{"content": "Hello"}], finish_reason="stop"))
+        pop = await r.pop("job-1", {"messages": [{"role": "user", "content": "hello"}]})
+        spy = FlakySubmitHorde(r.horde, [HordeError(503, "Boom", "try later")])  # type: ignore[arg-type]
+        outcome = await r.run(r.ctx(pop, horde=spy))
+
+    assert outcome.state == "submitted"
+    assert outcome.reward == 1.5
+    assert outcome.submit_body is not None
+    assert r.fake_horde.submitted == [outcome.submit_body]  # exactly the one body reached the fake horde
+    assert spy.attempts == 2  # one retry, then the forwarded success
+    retrying = [message for message in r.log_messages() if "retrying" in message]
+    assert len(retrying) == 1
+    assert "status 503" in retrying[0]  # metadata only — never the reply text (G11)
+
+
+async def test_a_permanent_400_submit_still_faults_through_the_existing_handling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(submit, "SUBMIT_BACKOFF_S", (0.0, 0.0, 0.0, 0.0))  # no real waiting in tests
+    async with Rig() as r:
+        r.fake_basalt.chat_script.append(ChatScript(deltas=[{"content": "Hello"}], finish_reason="stop"))
+        pop = await r.pop("job-1", {"messages": [{"role": "user", "content": "hello"}]})
+        spy = FlakySubmitHorde(r.horde, [HordeError(400, "BadGen", "nope")] * SUBMIT_ATTEMPTS)  # type: ignore[arg-type]
+        outcome = await r.run(r.ctx(pop, horde=spy))
+
+    assert outcome.state == "faulted"
+    assert outcome.fault_reason is FaultReason.GENERATION_ERROR
+    assert outcome.detail == "submit failed (status 400, rc BadGen)"
+    assert spy.attempts == 2  # the 400 gave up at once; the only further call is the fault submit
+    assert r.fake_horde.submitted == []  # every attempt was refused before reaching the fake horde
+    assert [event.kind for event in r.job_events()] == ["started", "faulted"]
+    assert any("fault submit for job-1 failed (400 BadGen); ignored" in message for message in r.log_messages())
 
 
 # --- messages_url ------------------------------------------------------------

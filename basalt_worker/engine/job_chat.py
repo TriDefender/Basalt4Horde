@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
@@ -28,6 +29,7 @@ from basalt_worker.core.faults import FaultReason, fault_body
 from basalt_worker.engine import capabilities
 from basalt_worker.engine.events import JobEvent, LogEvent
 from basalt_worker.engine.jobs_types import JobContext, Outcome
+from basalt_worker.engine.submit import SUBMIT_ATTEMPTS, submit_with_retry
 
 PROGRESS_INTERVAL_S = 0.5  # the pacer: at most ~2 progress posts per second
 _MESSAGES_TIMEOUT_S = 30.0  # the horde signs a messages_url for 120 s; one GET must not hang the runner
@@ -238,7 +240,7 @@ async def _run_chat(ctx: JobContext, started: float) -> Outcome:
         if usage.get(token_key) is not None:
             body[token_key] = usage[token_key]
     try:
-        reward = await ctx.horde.submit(body)
+        reward = await submit_with_retry(ctx.horde, body, deadline=ctx.deadline, on_retry=_retry_logger(ctx))
     except HordeError as exc:
         if exc.rc == "ChatSubmitNonconformant":
             return await _fault(
@@ -427,7 +429,7 @@ async def _fault(
     """Submit the fault body (a HordeError is logged and ignored), publish the faulted event, return the Outcome."""
     body = fault_body(ctx.job_id, reason)
     try:
-        await ctx.horde.submit(body)
+        await submit_with_retry(ctx.horde, body, on_retry=_retry_logger(ctx))
     except HordeError as exc:
         await _log(ctx, "warning", f"fault submit for {ctx.job_id} failed ({exc.status} {exc.rc}); ignored")
     outcome = Outcome(
@@ -491,6 +493,23 @@ async def _finish(ctx: JobContext, outcome: Outcome) -> Outcome:
 async def _log(ctx: JobContext, level: str, message: str) -> None:
     """Publish a LogEvent on the job's bus (metadata only — never prompt or reply text, G11)."""
     await ctx.bus.publish(LogEvent(level=level, message=message))
+
+
+def _retry_logger(ctx: JobContext) -> Callable[[HordeError, int, float], Awaitable[None]]:
+    """The ``on_retry`` hook for one job's submissions: a warning on the job's bus before each sleep.
+
+    The message carries ids and status metadata only — never prompt or reply text (G11).
+    """
+
+    async def on_retry(error: HordeError, attempt: int, delay: float) -> None:
+        await _log(
+            ctx,
+            "warning",
+            f"job {ctx.job_id}: submit refused (status {error.status}, rc {error.rc}); "
+            f"retrying in {delay:g} s (attempt {attempt}/{SUBMIT_ATTEMPTS})",
+        )
+
+    return on_retry
 
 
 def _is_empty_reply(message: dict[str, Any]) -> bool:

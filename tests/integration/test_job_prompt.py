@@ -19,18 +19,20 @@ import httpx
 import pytest
 
 from basalt_worker.adapters.basalt_client import BasaltClient, BasaltError
+from basalt_worker.adapters.horde_client import HordeClient, HordeError
 from basalt_worker.config.settings import Settings
 from basalt_worker.core.faults import FaultReason
 from basalt_worker.core.prompt_adapter import THINK_OFF
 from basalt_worker.core.prompt_jobs import build_raw_request
 from basalt_worker.core.samplers import MORE_SAMPLERS_KEYS
 from basalt_worker.core.thinking import THINK_CLOSE
-from basalt_worker.engine import capabilities, job_prompt
+from basalt_worker.engine import capabilities, job_prompt, submit
 from basalt_worker.engine.bus import EventBus
 from basalt_worker.engine.capabilities import Capabilities
 from basalt_worker.engine.events import Event, JobEvent, LogEvent
 from basalt_worker.engine.job_prompt import adapter_set, classify_fault, fallback_prompt, run_prompt_job
 from basalt_worker.engine.jobs_types import JobContext
+from basalt_worker.engine.submit import SUBMIT_ATTEMPTS
 from tests.contract.fake_basalt import FakeBasalt, RawScript
 from tests.contract.fake_horde import FakeHorde
 
@@ -150,6 +152,22 @@ def _gated_basalt(entered: asyncio.Event, gate: asyncio.Event) -> BasaltClient:
         return httpx.Response(200, content=b"data: [DONE]\n\n", headers={"content-type": "text/event-stream"})
 
     return BasaltClient("http://fakebasalt.test", transport=httpx.MockTransport(hold))
+
+
+class FlakySubmitHorde:
+    """Duck-typed HordeClient wrapper recording submit attempts: the scripted leading entries
+    raise, the rest forward (the submit counterpart of the chat suite's ``ProgressSpy``)."""
+
+    def __init__(self, inner: HordeClient, errors: list[HordeError]) -> None:
+        self.inner = inner
+        self.errors = list(errors)
+        self.attempts = 0
+
+    async def submit(self, body: dict[str, Any]) -> float | None:
+        self.attempts += 1
+        if not self.errors:
+            return await self.inner.submit(body)
+        raise self.errors.pop(0)
 
 
 async def test_happy_path_submits_exactly_id_generation_seed_and_reports_kudos() -> None:
@@ -284,6 +302,46 @@ async def test_transport_failure_faults_generation_error() -> None:
         assert outcome.fault_reason is FaultReason.GENERATION_ERROR
         assert outcome.detail == "transport (status 0)"
         assert value.horde.submitted == [expected_fault_body(JOB_ID, FaultReason.GENERATION_ERROR)]
+
+
+async def test_a_transient_503_submit_is_retried_and_then_submitted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(submit, "SUBMIT_BACKOFF_S", (0.0, 0.0, 0.0, 0.0))  # no real waiting in tests
+    async with rig({"prompt": PROMPT, "max_length": 32}) as value:
+        value.basalt.raw_script.append(RawScript(pieces=["Hello"], finish_reason="stop"))
+        spy = FlakySubmitHorde(value.ctx.horde, [HordeError(503, "Boom", "try later")])
+        value.ctx.horde = spy  # type: ignore[assignment]
+        outcome = await run_prompt_job(value.ctx)
+        await value.bus.wait_idle()
+
+    assert outcome.state == "submitted"
+    assert outcome.reward == REWARD
+    assert outcome.submit_body is not None
+    assert value.horde.submitted == [outcome.submit_body]  # exactly the one body reached the fake horde
+    assert spy.attempts == 2  # one retry, then the forwarded success
+    retrying = [event for event in value.log_events if event.level == "warning" and "retrying" in event.message]
+    assert len(retrying) == 1
+    assert "status 503" in retrying[0].message  # metadata only — never the generation text (G11)
+
+
+async def test_a_permanent_400_submit_still_faults_through_the_existing_handling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(submit, "SUBMIT_BACKOFF_S", (0.0, 0.0, 0.0, 0.0))  # no real waiting in tests
+    async with rig({"prompt": PROMPT, "max_length": 32}) as value:
+        value.basalt.raw_script.append(RawScript(pieces=["Hello"], finish_reason="stop"))
+        spy = FlakySubmitHorde(value.ctx.horde, [HordeError(400, "BadGen", "nope")] * SUBMIT_ATTEMPTS)
+        value.ctx.horde = spy  # type: ignore[assignment]
+        outcome = await run_prompt_job(value.ctx)
+        await value.bus.wait_idle()
+
+    assert outcome.state == "faulted"
+    assert outcome.fault_reason is FaultReason.GENERATION_ERROR
+    assert outcome.detail == "submit refused (status 400, rc BadGen)"
+    assert outcome.submit_body == expected_fault_body(JOB_ID, FaultReason.GENERATION_ERROR)
+    assert spy.attempts == 2  # the 400 gave up at once; the only further call is the fault submit
+    assert value.horde.submitted == []  # every attempt was refused before reaching the fake horde
+    assert [event.kind for event in value.job_events] == ["started", "faulted"]
+    assert any("fault submit refused (status 400, rc BadGen)" in event.message for event in value.log_events)
 
 
 async def test_cap_cut_submits_the_partial_generation_with_finish_length() -> None:

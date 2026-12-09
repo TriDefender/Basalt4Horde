@@ -19,7 +19,7 @@ import contextlib
 import functools
 import random
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +40,7 @@ from basalt_worker.core.thinking import THINK_CLOSE, strip_think, thinking_is_op
 from basalt_worker.engine import capabilities
 from basalt_worker.engine.events import JobEvent, LogEvent
 from basalt_worker.engine.jobs_types import JobContext, Outcome
+from basalt_worker.engine.submit import SUBMIT_ATTEMPTS, submit_with_retry
 
 if TYPE_CHECKING:
     from basalt_worker.config.settings import Settings
@@ -241,7 +242,7 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
 
     body = {"id": ctx.job_id, "generation": text, "seed": seed}
     try:
-        reward = await ctx.horde.submit(body)
+        reward = await submit_with_retry(ctx.horde, body, deadline=ctx.deadline, on_retry=_retry_logger(ctx))
     except HordeError as exc:
         detail = f"submit refused (status {exc.status}, rc {exc.rc})"
         return await _fault(ctx, FaultReason.GENERATION_ERROR, detail, prep=info, dropped=build.dropped, start=start)
@@ -464,7 +465,7 @@ async def _fault(
     """
     body = fault_body(ctx.job_id, reason)
     try:
-        await ctx.horde.submit(body)
+        await submit_with_retry(ctx.horde, body, on_retry=_retry_logger(ctx))
     except HordeError as exc:
         message = f"job {ctx.job_id}: fault submit refused (status {exc.status}, rc {exc.rc}); the job may be stale"
         await ctx.bus.publish(LogEvent(level="warning", message=message))
@@ -488,6 +489,22 @@ async def _fault(
         )
     )
     return outcome
+
+
+def _retry_logger(ctx: JobContext) -> Callable[[HordeError, int, float], Awaitable[None]]:
+    """The ``on_retry`` hook for one job's submissions: a warning on the job's bus before each sleep.
+
+    The message carries ids and status metadata only — never prompt or reply text (G11).
+    """
+
+    async def on_retry(error: HordeError, attempt: int, delay: float) -> None:
+        message = (
+            f"job {ctx.job_id}: submit refused (status {error.status}, rc {error.rc}); "
+            f"retrying in {delay:g} s (attempt {attempt}/{SUBMIT_ATTEMPTS})"
+        )
+        await ctx.bus.publish(LogEvent(level="warning", message=message))
+
+    return on_retry
 
 
 def _public_prep(prep: Mapping[str, Any]) -> dict[str, Any]:
