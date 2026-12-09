@@ -23,8 +23,6 @@ def build_pop_body(card: ModelCard, *, worker_name: str) -> dict[str, Any]:
         "max_length": card.get("max_length"),
         "max_context_length": card.get("max_context_length"),
         "threads": card.get("threads"),
-        "nsfw": card.get("nsfw"),
-        "require_upfront_kudos": card.get("require_upfront_kudos"),
         "prompt_jobs": card.get("prompt_jobs"),
         "priority_usernames": list(card.get("priority_usernames") or []),
         "softprompts": [],

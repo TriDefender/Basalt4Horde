@@ -80,8 +80,6 @@ class CardOverrideSettings(BaseModel):
     max_length: int | None = Field(default=None, ge=16, le=16384)
     max_context_length: int | None = Field(default=None, ge=80, le=1_048_576)
     threads: int | None = Field(default=None, ge=1, le=50)
-    nsfw: bool = False
-    require_upfront_kudos: bool = False
     prompt_jobs: bool = True
     chat_jobs: bool = True
     chat_features: list[str] | None = None

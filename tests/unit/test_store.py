@@ -56,8 +56,6 @@ def test_round_trip_preserves_every_section(tmp_path) -> None:
             "max_length": 2048,
             "max_context_length": 32768,
             "threads": 4,
-            "nsfw": True,
-            "require_upfront_kudos": True,
             "prompt_jobs": False,
             "chat_jobs": False,
             "chat_features": ["seed", "vision"],
@@ -76,7 +74,7 @@ def test_round_trip_preserves_every_section(tmp_path) -> None:
 
 def test_none_overrides_are_omitted_from_toml_and_read_back_as_none(tmp_path) -> None:
     """Optional ("auto") overrides never appear in the file and come back as None."""
-    original = Settings(card={"model_name": None, "max_length": None, "nsfw": True})
+    original = Settings(card={"model_name": None, "max_length": None})
     store.save_settings(original, tmp_path)
     raw = paths.settings_path(tmp_path).read_text(encoding="utf-8")
     assert "model_name" not in raw
@@ -84,7 +82,6 @@ def test_none_overrides_are_omitted_from_toml_and_read_back_as_none(tmp_path) ->
     loaded = store.load_settings(tmp_path)
     assert loaded.card.model_name is None
     assert loaded.card.max_length is None
-    assert loaded.card.nsfw is True
 
 
 def test_unknown_top_level_key_is_named_in_the_error(tmp_path) -> None:

@@ -83,7 +83,6 @@ _DEMO_WORKER_RECORD: dict = {
     "max_context_length": 65536,
     "accepts_chat_jobs": True,
     "accepts_prompt_jobs": True,
-    "nsfw": False,
     "tokens_generated": 51200,
     "messages": [],
 }

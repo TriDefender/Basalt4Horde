@@ -337,12 +337,11 @@ def test_chat_limits_carry_tools_max_temperature_when_set() -> None:
     assert built.get("chat_limits")["tools_max_temperature"] == 0.5
 
 
-def test_user_flags_come_from_overrides() -> None:
-    built = make_card(overrides=CardOverrides(nsfw=True, require_upfront_kudos=True, priority_usernames=("alice",)))
-    assert built.fields["nsfw"].value is True
-    assert built.fields["nsfw"].source == "user"
-    assert built.fields["require_upfront_kudos"].value is True
+def test_priority_usernames_come_from_overrides() -> None:
+    built = make_card(overrides=CardOverrides(priority_usernames=("alice",)))
     assert built.fields["priority_usernames"].value == ["alice"]
+    assert "nsfw" not in built.fields
+    assert "require_upfront_kudos" not in built.fields
 
 
 def test_extra_slow_worker_is_never_in_the_card() -> None:

@@ -109,8 +109,6 @@ class CardOverrides:
     max_length: int | None = None
     max_context_length: int | None = None
     threads: int | None = None
-    nsfw: bool = False
-    require_upfront_kudos: bool = False
     prompt_jobs: bool = True
     chat_jobs: bool = True
     chat_features: tuple[str, ...] | None = None
@@ -208,8 +206,6 @@ def build_card(
     chat_note = _NOTE_NOT_BASALT if overrides.chat_jobs and not engine.is_basalt else ""
     fields["chat_jobs"] = CardField("chat_jobs", chat_enabled, chat_source, note=chat_note)
 
-    fields["nsfw"] = CardField("nsfw", overrides.nsfw, "user")
-    fields["require_upfront_kudos"] = CardField("require_upfront_kudos", overrides.require_upfront_kudos, "user")
     fields["priority_usernames"] = CardField("priority_usernames", list(overrides.priority_usernames), "user")
 
     if chat_enabled:

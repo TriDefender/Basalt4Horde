@@ -22,8 +22,6 @@ _OVERRIDES: dict[str, tuple[Any, ...]] = {
     "max_length": (16, 512, 2048),
     "max_context_length": (2048, 4096, 8192),
     "threads": (1, 2, 4),
-    "nsfw": (True, False),
-    "require_upfront_kudos": (True, False),
     "prompt_jobs": (False, True),
     "chat_jobs": (False, True),
     "vision": ("off", "on", "auto"),
@@ -38,8 +36,6 @@ _AUTO_VALUES: dict[str, Any] = {
     "max_length": None,
     "max_context_length": None,
     "threads": None,
-    "nsfw": False,
-    "require_upfront_kudos": False,
     "prompt_jobs": True,
     "chat_jobs": True,
     "vision": "auto",
@@ -60,8 +56,6 @@ _FIELD_NAMES = (
     "chat_features",
     "chat_limits",
     "image_transports",
-    "nsfw",
-    "require_upfront_kudos",
     "priority_usernames",
 )
 _EDITABLE_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -76,7 +70,7 @@ _EDITABLE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("vision", "Vision (auto, on, off)", "text"),
     ("prompt_overflow_refused", "Prompt overflow refused (auto, on, off)", "text"),
 )
-_SWITCH_FIELDS = ("nsfw", "require_upfront_kudos", "prompt_jobs", "chat_jobs")
+_SWITCH_FIELDS = ("prompt_jobs", "chat_jobs")
 
 
 def _plain(value: Any) -> str:
@@ -224,10 +218,8 @@ class ModelCardPane(Pane):
         if settings is None:
             return False
         value = getattr(settings.card, name, None)
-        if name in {"nsfw", "require_upfront_kudos", "prompt_jobs", "chat_jobs"}:
-            return (
-                value != {"nsfw": False, "require_upfront_kudos": False, "prompt_jobs": True, "chat_jobs": True}[name]
-            )
+        if name in {"prompt_jobs", "chat_jobs"}:
+            return value != {"prompt_jobs": True, "chat_jobs": True}[name]
         if name in {"vision", "prompt_overflow_refused"}:
             return value != "auto"
         if name in {"chat_features", "image_transports", "tools_max_temperature"}:
@@ -272,7 +264,7 @@ class ModelCardPane(Pane):
     def _override_message(self, field: str) -> CardOverride:
         """Toggle the latest value, not a value captured from a potentially stale render."""
         self._pending_commits.add(field)
-        if field in {"nsfw", "require_upfront_kudos", "prompt_jobs", "chat_jobs"}:
+        if field in {"prompt_jobs", "chat_jobs"}:
             value = (
                 not bool(getattr(self._state.settings.card, field))
                 if self._state and self._state.settings

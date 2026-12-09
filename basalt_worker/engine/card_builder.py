@@ -59,8 +59,6 @@ def overrides_from_settings(settings: Settings) -> CardOverrides:
         max_length=card.max_length,
         max_context_length=card.max_context_length,
         threads=card.threads,
-        nsfw=card.nsfw,
-        require_upfront_kudos=card.require_upfront_kudos,
         prompt_jobs=card.prompt_jobs,
         chat_jobs=card.chat_jobs,
         chat_features=tuple(card.chat_features) if card.chat_features is not None else None,

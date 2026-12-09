@@ -16,7 +16,7 @@ from basalt_worker.tui.store import Store
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, settle
 
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4F"
+ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "text-worker-toggle-removal"
 
 
 async def activate(pilot, app: BridgeApp, widget_id: str, *, click: bool = False) -> None:
@@ -65,7 +65,6 @@ class CardApp(BridgeApp):
                 "threads": CardField("threads", 4, "engine"),
                 "prompt_jobs": CardField("prompt_jobs", True, "user"),
                 "chat_jobs": CardField("chat_jobs", True, "engine"),
-                "nsfw": CardField("nsfw", False, "user"),
                 "priority_usernames": CardField("priority_usernames", [], "user"),
             }
         )
@@ -188,6 +187,21 @@ async def test_typed_model_name_list_and_boolean_switch_are_saved() -> None:
         assert app.settings.card.chat_jobs is False
 
 
+async def test_image_worker_fields_are_absent_from_model_card_controls_and_display() -> None:
+    for size in ((80, 24), (200, 60)):
+        app = CardApp()
+        async with app.run_test(size=size) as pilot:
+            pane = await app.show_card(pilot)
+            assert_layout(app)
+            assert not pane.query("#card-override-nsfw")
+            assert not pane.query("#card-override-require_upfront_kudos")
+            assert "nsfw" not in pane.query_one("#card-fields").render().plain
+            assert not pane.query("#card-input-nsfw")
+            assert not pane.query("#card-input-require_upfront_kudos")
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            app.save_screenshot(filename=f"no-image-switches-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
+
+
 async def test_override_toggle_and_reset_are_shell_messages_at_both_sizes() -> None:
     for size in ((80, 24), (200, 60)):
         app = CardApp()
@@ -214,7 +228,6 @@ async def test_override_toggle_and_reset_are_shell_messages_at_both_sizes() -> N
             await activate(pilot, app, "card-auto-max_length")
             await settle(pilot, app)
             assert app.settings.card.max_length is None
-            assert app.settings.card.nsfw is False
             assert app.settings.card.chat_jobs is True
             assert not isinstance(app.screen, ErrorDialog)
             await activate(pilot, app, "card-reset")

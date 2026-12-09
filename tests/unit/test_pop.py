@@ -25,8 +25,6 @@ CHAT_BODY_KEYS = {
     "max_length",
     "max_context_length",
     "threads",
-    "nsfw",
-    "require_upfront_kudos",
     "prompt_jobs",
     "priority_usernames",
     "softprompts",
@@ -94,8 +92,6 @@ def test_pop_body_values_mirror_the_card() -> None:
     assert body["max_context_length"] == built.get("max_context_length")
     assert body["max_length"] == built.get("max_length")
     assert body["threads"] == built.get("threads")
-    assert body["nsfw"] is False
-    assert body["require_upfront_kudos"] is False
     assert body["priority_usernames"] == []
     assert body["chat_limits"] == built.get("chat_limits")
     assert body["model_id"] == built.get("model_id")
