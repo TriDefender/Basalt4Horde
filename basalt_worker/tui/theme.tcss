@@ -151,7 +151,7 @@ Pill.level-ok {
 }
 
 Pill.level-info {
-    background: $accent;
+    background: $primary; /* not $accent: in the theme it is the same orange as $warning, and info must not look like warn */
 }
 
 Pill.level-warn {
@@ -168,6 +168,7 @@ Pill.level-neutral {
 
 Pill.level-muted {
     background: $muted;
+    color: $background; /* the muted token is a light translucent grey: dark text on it, in either theme */
 }
 
 Pill.-disabled {

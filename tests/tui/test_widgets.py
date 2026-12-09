@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.visual import visualize
 from textual.widget import Widget
 
@@ -332,6 +332,31 @@ async def test_pill_rejects_unknown_levels() -> None:
         pill.set("x", "ok+")
     # A rejected set() leaves the pill untouched.
     assert pill.has_class("level-neutral")
+
+
+class PillRow(App[None]):
+    """One enabled pill per level, side by side, so the sheet's colours can be read."""
+
+    CSS_PATH = "../../basalt_worker/tui/theme.tcss"
+
+    def compose(self) -> ComposeResult:
+        with Horizontal():
+            for level in Pill.LEVELS:
+                yield Pill(level, level, id=f"pill-{level}")
+
+
+async def test_every_pill_level_has_its_own_look_in_the_default_theme() -> None:
+    """Six levels, six distinguishable grounds; the muted pill alone puts dark text on its light ground.
+
+    The theme's own accent is the same orange as its warning: an info pill styled with the accent
+    would be indistinguishable from a warning, which on a status pill is the one confusion that matters.
+    """
+    app = PillRow()
+    async with app.run_test(size=(80, 6)):
+        looks = {level: app.query_one(f"#pill-{level}", Pill).styles for level in Pill.LEVELS}
+    assert len({styles.background for styles in looks.values()}) == len(Pill.LEVELS)  # no two share a ground
+    assert len({styles.color for styles in looks.values()}) == 2  # the five coloured pills share a text colour …
+    assert sum(styles.color == looks["muted"].color for styles in looks.values()) == 1  # … and the muted one does not
 
 
 async def test_pill_is_not_focusable() -> None:
