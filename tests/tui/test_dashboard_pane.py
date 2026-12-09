@@ -20,7 +20,7 @@ from basalt_worker.tui.demo import DEMO_WORKER_NAME, demo_store
 from basalt_worker.tui.messages import PaneOpen
 from basalt_worker.tui.modals import Confirm
 from basalt_worker.tui.panes import DashboardPane
-from basalt_worker.tui.store import Store
+from basalt_worker.tui.store import JobRow, Store
 from basalt_worker.tui.widgets import Pill, StatusCard
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, plain_text, settle
@@ -137,6 +137,48 @@ async def test_a_failed_horde_poll_replaces_the_modes_line() -> None:
     app = build_app(store=store)
     async with app.run_test(size=(80, 24)):
         assert "the last poll failed" in card_text(app, "card-horde")
+
+
+async def test_error_and_long_untrusted_worker_reason_stays_literal_and_updates() -> None:
+    """An operator-facing error may be long or contain markup; it is data, not success or Rich markup."""
+    store = empty_store()
+    reason = "[b]engine unavailable[/] " + "retry later " * 40
+    store.apply(WorkerEvent(state="error", detail=reason))
+    app = build_app(store=store)
+    async with app.run_test(size=(200, 60)) as pilot:
+        await settle(pilot, app)
+        assert card_text(app, "card-worker").startswith("Worker / error /")
+        rendered = app.query_one("#worker-reason")
+        assert rendered.display is True
+        assert plain_text(rendered) == reason
+        # A later recovery removes the error line rather than leaving stale success/error text.
+        store.apply(WorkerEvent(state="stopped"))
+        app.current_pane_widget.render_state(store.state)
+        await pilot.pause()
+        assert card_text(app, "card-worker").startswith("Worker / stopped /")
+        assert rendered.display is False
+
+
+async def test_long_job_cells_are_bounded_and_never_masquerade_as_success() -> None:
+    """Untrusted model/fault labels are clipped to their columns; error states remain explicit."""
+    store = empty_store()
+    store.state.jobs.append(
+        JobRow(
+            job_id="long-id",
+            kind="chat",
+            model="model-name-" * 8,
+            state="faulted",
+            fault_reason="generation_error-" * 8,
+        )
+    )
+    app = build_app(store=store)
+    async with app.run_test(size=(200, 60)) as pilot:
+        await settle(pilot, app)
+        row = plain_text(app.query_one("#job-long-id"))
+        assert "faulted" in row
+        assert "model-name-…" in row
+        assert "generation_erro…" in row
+        assert "done" not in row
 
 
 async def test_the_worker_reason_shows_why_the_worker_is_in_error() -> None:
@@ -408,5 +450,20 @@ async def test_one_screenshot_at_200x60_with_the_demo_store() -> None:
     async with app.run_test(size=(200, 60)) as pilot:
         await settle(pilot, app)  # the rebuilds finish before the capture
         written = app.save_screenshot(filename="dashboard.svg", path=str(ARTIFACTS))
+        assert Path(written).is_file()
+        assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
+
+
+async def test_populated_dashboard_layout_and_screenshot_at_80x24() -> None:
+    """The populated dashboard remains valid at minimum size and exports a reviewable SVG."""
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    app = build_app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        assert_layout(app)
+        main = app.query_one("#main").region
+        for widget_id in ("#card-worker", "#card-engine", "#card-kudos", "#card-horde", "#start-stop"):
+            assert main.contains_region(app.query_one(widget_id).region), widget_id
+        written = app.save_screenshot(filename="dashboard-80x24.svg", path=str(ARTIFACTS))
         assert Path(written).is_file()
         assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
