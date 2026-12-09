@@ -198,7 +198,7 @@ async def test_submit_nonconformant_reply_raises() -> None:
 async def test_progress_accepted_ack_reports_seq_and_cancelled() -> None:
     """An accepted delta answers 200 with the accepted seq and a False cancel flag."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         ack = await client.progress("job-1", 1, {"content": "Hel"})
@@ -208,7 +208,7 @@ async def test_progress_accepted_ack_reports_seq_and_cancelled() -> None:
 async def test_progress_out_of_sequence_reports_expected_seq() -> None:
     """Skipping a seq answers 409 and tells the runner which seq the horde wants next."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         await client.progress("job-1", 1, {"content": "Hel"})
@@ -239,7 +239,7 @@ async def test_progress_non_streaming_job_maps_to_404() -> None:
 async def test_progress_oversized_delta_maps_to_413() -> None:
     """A delta beyond the 262144 character cap answers 413 without raising."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         ack = await client.progress("job-1", 1, {"content": "x" * 262145})
@@ -249,7 +249,7 @@ async def test_progress_oversized_delta_maps_to_413() -> None:
 async def test_progress_cancelled_flag_surfaces_on_accept() -> None:
     """A cancelled job still accepts deltas but reports cancelled=True."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     fake.cancelled.add("job-1")
     async with fake.client() as client:
         await client.pop({"name": "bridge"})

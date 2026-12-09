@@ -176,7 +176,7 @@ async def test_progress_requires_a_streaming_popped_job() -> None:
 async def test_progress_sequence_accepts_retry_and_resync() -> None:
     """seq current+1 accepts, an exact retry of the last seq is idempotent, gaps answer 409."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         first = await client.progress("job-1", 1, {"content": "a"})
@@ -194,7 +194,7 @@ async def test_progress_sequence_accepts_retry_and_resync() -> None:
 async def test_progress_first_seq_must_be_one() -> None:
     """Nothing accepted yet: only seq 1 is acceptable, anything else is a 409."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         early = await client.progress("job-1", 2, {"content": "a"})
@@ -205,7 +205,7 @@ async def test_progress_first_seq_must_be_one() -> None:
 async def test_progress_cancelled_surfaces_on_accept_and_retry() -> None:
     """Cancellation shows up on every later answer for that job."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     fake.cancelled.add("job-1")
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
@@ -216,7 +216,7 @@ async def test_progress_cancelled_surfaces_on_accept_and_retry() -> None:
 async def test_progress_oversized_delta_is_413_and_does_not_advance() -> None:
     """A delta past the 262144 cap is refused and the sequence does not move."""
     fake = FakeHorde()
-    fake.jobs.append({"id": "job-1", "stream_progress": True})
+    fake.jobs.append({"id": "job-1", "payload": {"stream_progress": True}})
     async with fake.client() as client:
         await client.pop({"name": "bridge"})
         assert (await client.progress("job-1", 1, {"content": "x" * 262145})).status == 413

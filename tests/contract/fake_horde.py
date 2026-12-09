@@ -186,7 +186,10 @@ class FakeHorde:
         body = self._body(request)
         job_id = str(body.get("id", ""))
         job = self._served.get(job_id)
-        if job is None or not job.get("stream_progress"):
+        # The horde gates on the payload, not on the popped job: "a chat job whose payload carries
+        # stream_progress: true" — nothing at the top level of a pop response says it.
+        payload = job.get("payload") if job is not None else None
+        if not isinstance(payload, dict) or not payload.get("stream_progress"):
             return self._json(404, {"rc": "ChatProgressNotStreaming"})
         seq = int(body.get("seq", 0))
         current = self._seq.get(job_id, 0)
