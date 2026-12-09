@@ -1,0 +1,183 @@
+/*
+    BasaltWorker interface dialect — the token sheet (FROZEN).
+
+    This stylesheet is the interface's visual dialect. Ten panes are written
+    against it and never against colours: panes reference the variables in
+    section (1) and reuse the helpers in sections (2) and (3). The rules in
+    section (4) style the five shared widget types (and their dot-classes), so
+    a pane gets the look simply by using the widget.
+
+    The dialect's promise, repeated by the Help pane: everything that
+    highlights is clickable. Two looks, one family: cards and buttons
+    (HotZone, StatusCard) are boxes — a visible border at rest, a highlighted
+    border with a tinted background on hover, a heavy accent border while
+    focused; list rows and sidebar entries (ClickableRow) are rows — nothing
+    at rest, a tinted background when hovered, focused or selected.
+
+    This sheet styles ONLY the five shared widget types and dot-classes; the
+    shell owns Screen, App and every built-in widget.
+*/
+
+/* ------------------------------------------------------------------ */
+/* (1) VARIABLES — semantic tokens aliasing the theme's built-ins.    */
+/*     Panes never hard-code a colour; they use one of these.         */
+/* ------------------------------------------------------------------ */
+
+$hot-border: $border;                    /* clickable things at rest */
+$hot-background: $surface;               /* clickable things at rest */
+$hot-background-hover: $accent-muted;    /* hover tint of clickable things */
+$hot-border-focus: $accent;              /* heavy focus border of clickable things */
+$card-background: $panel;                /* card surfaces */
+$card-title: $primary;                   /* card titles and section titles */
+$muted: $foreground-muted;                 /* de-emphasised text and the muted pill, in either theme */
+$good: $success;                         /* healthy state */
+$warn: $warning;                         /* attention state */
+$bad: $error;                            /* failure state */
+$neutral: $secondary;                    /* unremarkable state */
+
+/* ------------------------------------------------------------------ */
+/* (2) LAYOUT helpers — usable on any widget.                         */
+/* ------------------------------------------------------------------ */
+
+.row {
+    layout: horizontal;
+    height: auto;
+}
+
+.column {
+    layout: vertical;
+}
+
+.grow {
+    height: 1fr;
+}
+
+.scroll {
+    overflow: auto auto;
+}
+
+.pad {
+    padding: 0 1;
+}
+
+.gap {
+    margin-bottom: 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* (3) TEXT helpers.                                                  */
+/* ------------------------------------------------------------------ */
+
+.muted {
+    color: $muted;
+}
+
+.section-title {
+    text-style: bold;
+    color: $card-title;
+    margin-bottom: 1;
+}
+
+.numeric {
+    text-align: right;
+}
+
+.fill {
+    width: 1fr;
+}
+
+/* ------------------------------------------------------------------ */
+/* (4) WIDGETS — the five shared widget types. Type selectors match   */
+/*     subclasses too, so the HotZone look is inherited by StatusCard */
+/*     and ClickableRow; their own rules come after to override it.   */
+/* ------------------------------------------------------------------ */
+
+HotZone {
+    border: round $hot-border;
+    background: $hot-background;
+}
+
+HotZone:hover {
+    border: round $accent;
+    background: $hot-background-hover;
+}
+
+HotZone:focus {
+    border: heavy $hot-border-focus;
+}
+
+HotZone.-disabled {
+    opacity: 0.55;
+}
+
+StatusCard {
+    background: $card-background;
+    padding: 0 1;
+}
+
+StatusCard.-disabled {
+    opacity: 0.55;
+}
+
+ClickableRow {
+    border: none; /* a row, not a box: it highlights instead of wearing a border */
+    background: transparent;
+    padding: 0 1;
+}
+
+ClickableRow:hover,
+ClickableRow:focus,
+ClickableRow.selected {
+    border: none;
+    background: $hot-background-hover;
+}
+
+ClickableRow:focus {
+    text-style: bold;
+}
+
+ClickableRow.-disabled {
+    opacity: 0.55;
+}
+
+Pill {
+    background: $neutral;
+    color: $text;
+    padding: 0 1;
+}
+
+Pill.level-ok {
+    background: $good;
+}
+
+Pill.level-info {
+    background: $accent;
+}
+
+Pill.level-warn {
+    background: $warn;
+}
+
+Pill.level-error {
+    background: $bad;
+}
+
+Pill.level-neutral {
+    background: $neutral;
+}
+
+Pill.level-muted {
+    background: $muted;
+}
+
+Pill.-disabled {
+    opacity: 0.55;
+}
+
+Sparkline {
+    color: $good;
+}
+
+Sparkline.-disabled {
+    opacity: 0.55;
+}
