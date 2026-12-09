@@ -12,18 +12,18 @@ from textual.app import ComposeResult
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
 
+
 class JobsPane(Pane):
     """One sentence on what the pane shows."""
 
-    NAME: ClassVar[str] = "jobs"       # a PANE_NAMES entry; the registry key
-    TITLE: ClassVar[str] = "Jobs"      # shown here and in the sidebar row
+    NAME: ClassVar[str] = "jobs"  # a PANE_NAMES entry; the registry key
+    TITLE: ClassVar[str] = "Jobs"  # shown here and in the sidebar row
 
     def compose(self) -> ComposeResult:
         yield Static(self.TITLE, classes="section-title", id="pane-title")
         ...
 
-    def render_state(self, state: UiState) -> None:
-        ...  # bring the content up to date with state
+    def render_state(self, state: UiState) -> None: ...  # bring the content up to date with state
 ```
 
 The shell calls `compose()` once per switch, right after mounting the pane into
