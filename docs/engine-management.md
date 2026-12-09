@@ -1,10 +1,6 @@
-# Engine management: owning and talking to the Basalt server
+# Engine configuration and engine-management status
 
-Reference for the owner who runs the Basalt engine through (or next to) the bridge.
-Every rule states where it lives. Facts checked against the real Basalt binary are marked
-**verified live** (via `tests/integration/test_real_basalt_mock_engine.py` with
-`basalt serve --mock-engine`); anything that could not be run on this machine is marked
-**unverified**.
+Reference for implemented engine configuration and intended management behavior. The Engine status/control pane is a placeholder: do not rely on it to launch, stop, load, sleep, wake, or otherwise manage an engine. Mock-engine tests do not verify production GPU behavior. Production engine behavior remains unverified.
 
 ## Contents
 

@@ -1,10 +1,12 @@
-# The AI-Horde protocol as BasaltWorker speaks it
+# The AI-Horde text protocol: reference and verification limits
 
 Reference for the owner who has to diagnose the worker's side of the AI-Horde text API.
 Every rule states where it lives in the code. Anything that is a property of the horde
 rather than of this worker is marked **"as of the swagger snapshot in docs/"** — that is
 what the snapshot in `docs/horde-swagger.json` (AI Horde API 2.6) states; behaviour of the
 live `aihorde.net` service is not verified here.
+
+This is a protocol reference, not a claim that every operation is exposed in the current UI. There is no first-run wizard or remote worker administration; only the configured local worker is in scope and other worker records are read-only.
 
 All endpoint paths below are prefixed by the configured horde URL
 (`horde.url`, default `https://aihorde.net`, `basalt_worker/config/settings.py` →
@@ -99,8 +101,6 @@ engine facts directly) — `ValueError` if the card is not ready. Every key:
   "max_length": 512,                        // card field, clamped 16..16384
   "max_context_length": 4096,               // card field, clamped 80..262144
   "threads": 1,                             // card field, clamped 1..50
-  "nsfw": false,                            // card field (user setting)
-  "require_upfront_kudos": false,           // card field (user setting)
   "prompt_jobs": true,                      // card field (user setting)
   "priority_usernames": [],                 // card field (user setting)
   "softprompts": [],                        // always empty; the bridge serves none

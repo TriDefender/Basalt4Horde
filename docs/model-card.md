@@ -50,8 +50,6 @@ user-chosen feature sets too (`build_card`, `_chat_feature_set`).
 | `threads` | override; else the engine's reported serving slots (`concurrency.serving`, `/v1/status`); else 1 with note | clamped to `[1, 50]` (`HORDE_MAX_THREADS`) | `user`, `engine` |
 | `prompt_jobs` | the user setting, passed through | — | `user` |
 | `chat_jobs` | the user setting **and** `engine.is_basalt`; note *"engine is not Basalt"* when the user wants chat on a non-Basalt engine | — | `user`, `engine` |
-| `nsfw` | the user setting | — | `user` |
-| `require_upfront_kudos` | the user setting | — | `user` |
 | `priority_usernames` | the user setting | — | `user` |
 | `model_id` | the advertised model name; chat jobs only | must be one of `models` (snapshot `ChatDeclarationInvalid` rule) | `user`, `engine` |
 | `chat_features` | the resolved feature tuple (§5), sorted | only known feature names (`KNOWN_CHAT_FEATURES`) | `user`, `engine`, `probe`, `default` |
@@ -101,8 +99,6 @@ still clamped and still subject to the engine gates of §5.
 | `max_length` | int 16..16384 | overrides the automatic `min(16384, context/2)`; clamped again by the card |
 | `max_context_length` | int 80..1048576 | overrides `n_ctx − 256`; clamped to 80..262144 |
 | `threads` | int 1..50 | overrides the engine's slot count |
-| `nsfw` | bool (default false) | the pop's `nsfw` |
-| `require_upfront_kudos` | bool (default false) | only serve users with enough kudos |
 | `prompt_jobs` | bool (default true) | accept plain text jobs |
 | `chat_jobs` | bool (default true) | *want* chat jobs; still requires Basalt and, when on, the chat keys in the pop body |
 | `chat_features` | list of str or None | the feature set to advertise; None = auto (all gates decide). Unknown names are dropped; engine gates still apply |

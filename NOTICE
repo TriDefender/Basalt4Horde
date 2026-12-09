@@ -9,4 +9,31 @@ this application is not part of it.
 
 Prompt adapter tables
 ---------------------
-To be listed here (model vendors' chat templates).
+The bundled JSON tables record role and generation marker strings, not executable
+template implementations. Their schema, detection, parsing and adaptation logic
+are BasaltWorker's own; the marker strings are factual format/model conventions.
+No third-party adapter code or source table is included.
+
+The filenames identify these model/template families and their associated
+vendors: Command-R (Cohere), DeepSeek, Gemma (Google), GLM (Zhipu AI), Granite
+(IBM), Jamba (AI21), Llama (Meta), MiniMax, Mistral, OpenAI Harmony, Phi
+(Microsoft), RWKV-World (RWKV), and Seed-OSS (ByteDance). The vendor-associated
+table filenames are:
+
+- `Command-R.json`, `DeepSeek.json`
+- `Gemma-3.json`, `Gemma-4-26B-31B.json`, `Gemma-4-E2B-E4B.json`,
+  `Gemma-4-Thinking.json`
+- `GLM-4.json`, `GLM-4.7.json`, `Granite-4.json`, `Jamba.json`
+- `Llama-2-Chat.json`, `Llama-3.json`, `Llama-4.json`, `MiniMax.json`
+- `Mistral-NonTekken.json`, `Mistral-Tekken.json`, `OpenAI-Harmony.json`,
+  `Phi-3.json`, `RWKV-World.json`, `Seed-OSS.json`
+
+These names identify associated families; they do not claim that a vendor
+authored, published, endorsed, or licensed these BasaltWorker tables.
+
+Other bundled names denote formats or dialects rather than a traceable vendor
+template: `Alpaca.json`, `ChatML.json`, `Metharme.json`, `Muse-Glimmer.json`,
+and `Vicuna.json`. The repository carries no source URL, version, or upstream
+author metadata for these marker sets, so this notice does not attribute their
+exact strings to a particular publication or person. No community
+implementation is represented as included.
