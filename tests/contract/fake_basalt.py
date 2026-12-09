@@ -63,6 +63,7 @@ class FakeBasalt:
         self.loading: bool = False
         self.load_percent: float | None = None
         self.asleep: bool = False
+        self.external_sleep: bool = False  # asleep through POST /sleep: inference would answer 503 until /wake
         self.busy: bool = False
         self.vision: bool = True
         self.constrained_decoding: bool = True
@@ -167,6 +168,7 @@ class FakeBasalt:
                     "loaded": self.loaded is not None,
                     "loading": self.loading,
                     "asleep": self.asleep,
+                    "external_sleep": self.external_sleep,
                     "structured_output": {"constrained_decoding": self.constrained_decoding},
                     "context": {"native": self.n_ctx, "max_positions": self.n_ctx},
                     "concurrency": {"serving": self.concurrency, "requested": self.concurrency},

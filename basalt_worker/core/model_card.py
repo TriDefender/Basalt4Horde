@@ -83,6 +83,7 @@ class EngineFacts:
     vision_enabled: bool | None = None
     constrained_decoding: bool | None = None  # None = unknown; False = grammar off
     asleep: bool = False
+    external_sleep: bool = False  # asleep after an explicit POST /sleep: inference answers 503 until /wake
     managed: bool = False
     more_samplers: bool | None = None
     fit_max_tokens: bool | None = None  # None = unknown (assume off)

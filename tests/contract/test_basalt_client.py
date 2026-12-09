@@ -109,6 +109,7 @@ async def test_probe_shapes_models_status_props_slots() -> None:
             "loaded": False,
             "loading": False,
             "asleep": False,
+            "external_sleep": False,
             "structured_output": {"constrained_decoding": True},
             "context": {"native": 65536, "max_positions": 65536},
             "concurrency": {"serving": 2, "requested": 2},

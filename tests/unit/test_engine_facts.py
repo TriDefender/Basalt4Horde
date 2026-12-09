@@ -162,6 +162,21 @@ async def test_asleep_engine_reports_asleep() -> None:
     assert facts.loaded is True
 
 
+async def test_external_sleep_is_reported_alongside_asleep() -> None:
+    fake = loaded_fake()
+    fake.asleep = True  # idle sleep: the next request wakes the model
+    async with fake.client() as client:
+        facts, state, _probe = await gather_facts(client)
+    assert state == "asleep"
+    assert facts.external_sleep is False
+    fake.external_sleep = True  # asleep through POST /sleep: inference would answer 503 until /wake
+    async with fake.client() as client:
+        facts, state, _probe = await gather_facts(client)
+    assert state == "asleep"  # the same engine state; only the facts tell the two apart
+    assert facts.asleep is True and facts.external_sleep is True
+    assert EngineFacts().external_sleep is False
+
+
 async def test_non_basalt_version_is_an_error_while_reachable() -> None:
     fake = loaded_fake()
     fake.version = {"result": "KoboldCpp", "version": "1.100.0-plain"}

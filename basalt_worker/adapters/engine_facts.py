@@ -161,6 +161,7 @@ def _apply_status(body: dict[str, Any], facts: EngineFacts) -> None:
     facts.loaded = bool(body.get("loaded"))
     facts.loading = bool(body.get("loading"))
     facts.asleep = bool(body.get("asleep"))
+    facts.external_sleep = bool(body.get("external_sleep"))  # a held GPU: nothing may be sent until /wake
     load = body.get("load") if isinstance(body.get("load"), dict) else {}
     if "percent" in load:
         facts.load_percent = load["percent"]
