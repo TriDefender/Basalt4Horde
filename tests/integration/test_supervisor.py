@@ -29,7 +29,6 @@ from basalt_worker.core.model_card import EngineFacts, HordeFacts
 from basalt_worker.engine import capabilities
 from basalt_worker.engine import supervisor as supervisor_module
 from basalt_worker.engine.bus import EventBus
-from basalt_worker.engine.capabilities import Capabilities
 from basalt_worker.engine.events import (
     AlertEvent,
     CardEvent,
@@ -51,12 +50,6 @@ NAME = "bridge-alpha"
 KEY = "fake-key-0000"
 WRONG_KEY = "not-the-key"
 PROMPT = "Write a haiku about rain."
-
-
-@pytest.fixture(autouse=True)
-def _isolated_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A fresh process-wide Capabilities per test; the supervisor replaces it, monkeypatch restores it."""
-    monkeypatch.setattr(capabilities, "CAPABILITIES", Capabilities())
 
 
 async def wait_until(predicate: Callable[[], bool], spins: int = 400) -> None:
