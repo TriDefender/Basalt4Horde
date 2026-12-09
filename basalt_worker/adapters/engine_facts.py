@@ -116,6 +116,8 @@ async def _gather_version_models_status(client: BasaltClient, health: dict[str, 
     chosen = next((row for row in rows if _row_status(row) == "loaded"), rows[0] if rows else None)
     if chosen is not None:
         facts.model_id = chosen.get("id")
+        model_status = chosen.get("status")
+        facts.model_status = dict(model_status) if isinstance(model_status, dict) else None
         meta = chosen.get("meta") if isinstance(chosen.get("meta"), dict) else {}
         facts.n_ctx = meta.get("n_ctx") or health.get("max_context")
         architecture = chosen.get("architecture") if isinstance(chosen.get("architecture"), dict) else {}
@@ -124,6 +126,9 @@ async def _gather_version_models_status(client: BasaltClient, health: dict[str, 
     status = await _safe(client.status)
     if status is not None:
         _apply_status(status, facts)
+    slots = await _safe(client.slots)
+    if isinstance(slots, list):
+        facts.slots = tuple(dict(row) for row in slots if isinstance(row, dict))
 
 
 async def _probe_vision(client: BasaltClient, model_id: str | None, probe_lock: asyncio.Lock | None) -> bool | None:
@@ -215,6 +220,7 @@ class EngineWatch:
         config_max_running: int | None = None,
         more_samplers: bool | None = None,
         fit_max_tokens: bool | None = None,
+        launch_argv: tuple[str, ...] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -225,6 +231,7 @@ class EngineWatch:
         self._config_max_running = config_max_running
         self._more_samplers = more_samplers
         self._fit_max_tokens = fit_max_tokens
+        self._launch_argv = launch_argv
         self._sleep = sleep
         self._clock = clock
         self._probe_lock = asyncio.Lock()  # one vision probe at a time across refreshes
@@ -291,6 +298,7 @@ class EngineWatch:
             probe_lock=self._probe_lock,
             should_probe=self._should_probe,
         )
+        facts.launch_argv = self._launch_argv if self._managed else None
         if state == "down" or facts.model_id != self._probe_model:
             self.reset_probe()  # another engine session or another model: the old verdict says nothing
         if probe is not None:

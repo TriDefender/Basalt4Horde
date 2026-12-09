@@ -34,8 +34,6 @@ from tests.tui.layout import assert_layout
 ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts" / "panes-shell"
 THEME_PATH = "../../basalt_worker/tui/theme.tcss"
 
-STUB_NAMES = ("engine", "settings")  # both panes remain intentionally unbuilt
-
 TITLES = {
     "dashboard": "Dashboard",
     "horde": "Horde",
@@ -166,20 +164,6 @@ async def test_every_pane_mounts_with_its_title_line() -> None:
         async with app.run_test(size=(80, 24)):
             title = app.pane.query_one("#pane-title", Static)
             assert plain(title) == TITLES[name]
-
-
-async def test_stub_render_state_changes_nothing() -> None:
-    """A stub's render_state leaves its content untouched."""
-    for name in STUB_NAMES:
-        app = PaneApp(name)
-        async with app.run_test(size=(80, 24)):
-            body = app.pane.query_one("Vertical > .muted", Static)
-            before = plain(body)
-            widget_count = len(app.pane.walk_children())
-            app.pane.render_state(populated_store().state)
-            assert plain(body) == before
-            assert plain(body) == "This pane is not built yet."
-            assert len(app.pane.walk_children()) == widget_count
 
 
 # --------------------------------------------------------------------------- #

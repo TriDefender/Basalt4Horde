@@ -315,6 +315,8 @@ async def test_managed_run_launches_once_with_exact_plan_and_key_file(tmp_path: 
     task = rig.start_run()
     await run_until(task, lambda: len(rig.clock.sleeps) >= 2)
     assert rig.plans == [expected]  # the exact argv/env of build_launch_plan
+    assert rig.supervisor.facts.launch_argv == tuple(expected.argv)
+    assert FAKE_KEY not in " ".join(rig.supervisor.facts.launch_argv or ())
     assert "--api-key-file" in expected.argv  # the engine gets its key through the key file
     key_file = rig.work_dir / KEY_FILE_NAME
     assert key_file.read_text(encoding="utf-8") == FAKE_KEY  # present while the engine runs

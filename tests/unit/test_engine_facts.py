@@ -115,6 +115,50 @@ async def test_n_ctx_falls_back_to_health_and_modalities_default_to_text() -> No
     assert probe is None  # no image in the modalities, so no probe
 
 
+async def test_slots_and_selected_model_status_project_http_rows() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        calls.append(path)
+        if path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        if path == "/api/extra/version":
+            return httpx.Response(200, json={"result": "KoboldCpp", "version": "1-basalt"})
+        if path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "first", "status": {"value": "unloaded"}},
+                        {"id": "active", "status": {"value": "loaded", "progress": 100}},
+                    ]
+                },
+            )
+        if path == "/v1/status":
+            return httpx.Response(200, json={"loaded": True})
+        if path == "/slots":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 0, "state": "processing", "processing": {"model": "active"}},
+                    {"id": 1, "state": "idle"},
+                ],
+            )
+        return httpx.Response(404, json={})
+
+    async with BasaltClient("http://fake.test", transport=httpx.MockTransport(handler)) as client:
+        facts, state, _probe = await gather_facts(client, probe_vision=False)
+    assert state == "ready"
+    assert facts.model_id == "active"
+    assert facts.model_status == {"value": "loaded", "progress": 100}
+    assert facts.slots == (
+        {"id": 0, "state": "processing", "processing": {"model": "active"}},
+        {"id": 1, "state": "idle"},
+    )
+    assert "/slots" in calls
+
+
 # --- gather_facts: starting / loading / asleep / error / down --------------
 
 
@@ -341,6 +385,19 @@ async def test_watch_starts_unknown_and_publishes_the_first_refresh() -> None:
         assert events[1].message == "engine ready test-model"
     finally:
         await bus.close()
+        await client.aclose()
+
+
+async def test_watch_facts_include_only_managed_display_argv() -> None:
+    fake = FakeBasalt()
+    client = fake.client()
+    try:
+        watch = EngineWatch(client, managed=True, launch_argv=("basalt", "serve", "--api-key-file", "safe/path"))
+        facts = await watch.refresh()
+        assert facts.launch_argv == ("basalt", "serve", "--api-key-file", "safe/path")
+        attached = EngineWatch(client, managed=False, launch_argv=("must-not-show",))
+        assert (await attached.refresh()).launch_argv is None
+    finally:
         await client.aclose()
 
 

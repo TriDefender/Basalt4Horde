@@ -144,6 +144,8 @@ class EngineSupervisor:
             more_samplers=more_samplers,
             fit_max_tokens=fit_max_tokens,
         )
+        self._launch_argv: tuple[str, ...] | None = None
+        self._watch._launch_argv = None
         #: Last output lines of the owned engine (empty in attached mode; bounded).
         self.engine_lines: deque[str] = deque(maxlen=_OUTPUT_LINES)
         self._stop_event = asyncio.Event()
@@ -238,6 +240,8 @@ class EngineSupervisor:
             raise EngineError("stop", _ATTACHED_REFUSAL)
         self._user_stopped = True  # before stopping: the loop must not read this death as a crash
         self._reset_restart_bookkeeping()
+        self._launch_argv = None
+        self._watch._launch_argv = None
         await self._teardown_process()
         await self._refresh_facts()
         return {"status": "stopped"}
@@ -248,6 +252,8 @@ class EngineSupervisor:
             raise EngineError("restart", _ATTACHED_REFUSAL)
         self._user_stopped = True  # before stopping: the loop must not read this death as a crash
         self._reset_restart_bookkeeping()
+        self._launch_argv = None
+        self._watch._launch_argv = None
         await self._teardown_process()
         if not await self._launch():
             raise EngineError("restart", _LAUNCH_REFUSAL)
@@ -547,6 +553,8 @@ class EngineSupervisor:
                 api_key=True,
                 work_dir=self._work_dir,
             )
+            self._launch_argv = tuple(plan.argv)
+            self._watch._launch_argv = self._launch_argv
             manager = EngineManager(plan=plan, work_dir=self._work_dir, spawn=self._spawn)
             try:
                 handle = await manager.start(api_key=self._basalt_key)
