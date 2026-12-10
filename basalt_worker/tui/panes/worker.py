@@ -215,6 +215,9 @@ class WorkerPane(Pane):
             yield Static("No messages.", id="messages-empty", classes="muted")
             with Vertical(id="messages-list"):
                 pass
+            yield Static("Remove this worker", classes="section-title", id="remove-title")
+            yield Static(_REMOVE_TEXT, id="remove-text")
+            yield HotZone("Delete worker…", id="delete", message=self._delete_message)
             yield Static("Your workers", classes="section-title", id="all-workers-title")
             yield Static(
                 "Select a row to inspect it. Controls above always manage the configured worker.",
@@ -231,9 +234,6 @@ class WorkerPane(Pane):
             selected = Static("", id="all-worker-detail")
             selected.display = False
             yield selected
-            yield Static("Remove", classes="section-title", id="remove-title")
-            yield Static(_REMOVE_TEXT, id="remove-text")
-            yield HotZone("Delete worker…", id="delete", message=self._delete_message)
 
     # --- message factories (one gesture posts one message) --------------------------
 
@@ -269,6 +269,7 @@ class WorkerPane(Pane):
         self._render_record(state.worker_record)
         self._prefill_from_record(state.worker_record)
         self._update_controls(state)
+        self.query_one("#delete", HotZone).update(escape(f"Delete {self._worker_name()}…"))
         self._render_messages(state.messages)
         self._render_workers(state)
 
@@ -373,7 +374,9 @@ class WorkerPane(Pane):
         if state.worker_error and state.worker_state in ("error", "blocked", "unconfigured"):
             return state.worker_error
         if state.worker_state == "online":
-            return f"popping as {self._worker_name() or '—'}"
+            return f"Requesting jobs as {self._worker_name() or '—'}"
+        if state.worker_state == "maintenance":
+            return "Start resumes jobs. Clearing maintenance alone leaves the worker stopped."
         return ""
 
     def _worker_name(self) -> str:

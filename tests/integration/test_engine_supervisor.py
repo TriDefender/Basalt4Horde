@@ -412,7 +412,7 @@ async def test_three_restarts_within_an_hour_give_up_until_explicit_launch(tmp_p
     alerts = rig.alerts("engine-restart-given-up")
     assert alerts[0].level == "error"
     assert alerts[0].title == "Engine restarts given up"
-    assert alerts[0].body == "The engine was restarted 3 times within an hour. Fix its config, then use Restart."
+    assert alerts[0].body == "The engine was restarted 3 times within an hour. Fix its config, then use Launch."
     for _ in range(2):  # a few more iterations: no second alert, no further restart
         await run_until_clock(task, rig.clock, rig.clock() + 1.0)
     assert len(rig.alerts("engine-restart-given-up")) == 1
@@ -639,18 +639,22 @@ async def test_unknown_action_is_refused(tmp_path: Path) -> None:
 async def test_managed_launch_stop_restart_actions(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", auto_restart=False)
     supervisor = rig.supervisor
+    assert await supervisor.action("restart") == {"status": "stopped"}
+    assert not rig.handles
     assert await supervisor.action("launch") == {"status": "launched", "pid": 424242}
     assert len(rig.handles) == 1
     assert (rig.work_dir / KEY_FILE_NAME).exists()
     assert await supervisor.action("launch") == {"status": "running", "pid": 424242}
     assert len(rig.handles) == 1  # no second spawn while it runs
+    assert await supervisor.action("restart") == {"status": "launched", "pid": 424242}
+    assert len(rig.handles) == 2
     assert await supervisor.action("stop") == {"status": "stopped"}
     assert rig.handles[0].actions == ["graceful"]
     assert not (rig.work_dir / KEY_FILE_NAME).exists()
     assert await supervisor.action("stop") == {"status": "stopped"}  # stopping again is fine
-    assert await supervisor.action("restart") == {"status": "launched", "pid": 424242}
+    assert await supervisor.action("restart") == {"status": "stopped"}
     assert len(rig.handles) == 2
-    assert (rig.work_dir / KEY_FILE_NAME).exists()  # rewritten for the new child
+    assert not (rig.work_dir / KEY_FILE_NAME).exists()
     await rig.wait_idle()
     launch_logs = [event.message for event in rig.seen.logs("info") if event.message.startswith("engine launched")]
     assert launch_logs == ["engine launched (pid 424242)", "engine launched (pid 424242)"]

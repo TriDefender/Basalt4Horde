@@ -69,6 +69,17 @@ async def test_health_returns_starting_dict_on_503_without_raising() -> None:
         assert await basalt.health() == {"status": "starting"}
 
 
+async def test_truncated_reply_does_not_prevent_next_request() -> None:
+    replies = iter([b'{"status":', b'{"status":', b'{"status":"ok"}'])
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=next(replies)))
+    async with BasaltClient("http://basalt.test", transport=transport) as basalt:
+        with pytest.raises(BasaltError):
+            await basalt.health()
+        with pytest.raises(BasaltError):
+            await basalt.wake()
+        assert await basalt.health() == {"status": "ok"}
+
+
 async def test_health_ok_shape_matches_engine_state() -> None:
     fake = FakeBasalt(api_key=KEY)
     fake.loaded = "test-model"

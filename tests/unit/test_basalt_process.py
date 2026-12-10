@@ -104,10 +104,12 @@ def dummy_plan(tmp_path: Path, *, port: int | None = None) -> LaunchPlan:
 # --- find_binary ------------------------------------------------------
 
 
-def test_find_binary_explicit_existing_file(tmp_path: Path) -> None:
-    binary = tmp_path / "basalt-custom"
+def test_find_binary_explicit_existing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    binary = tmp_path / "local basalt"
     binary.write_bytes(b"")
     assert find_binary(str(binary)) == binary
+    assert find_binary(binary.name) == binary
 
 
 def test_find_binary_explicit_missing_is_none(tmp_path: Path) -> None:
@@ -476,12 +478,12 @@ async def test_default_port_probe_is_a_coroutine_and_sees_a_listener() -> None:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         server.bind(("127.0.0.1", 0))
-        server.listen(1)
         port = server.getsockname()[1]
+        assert await _port_open("127.0.0.1", port) is False
+        server.listen(1)
         assert await _port_open("127.0.0.1", port) is True
     finally:
         server.close()
-    assert await _port_open("127.0.0.1", port) is False  # nothing listens there any more
 
 
 async def test_engine_output_buffer_keeps_the_newest_lines() -> None:

@@ -93,8 +93,8 @@ def find_binary(setting: str | None) -> Path | None:
     on ``PATH``. Returns None when nothing is found — never raises.
     """
     if setting:
-        candidate = Path(setting)
-        return candidate if candidate.is_file() else None
+        candidate = Path(setting).expanduser()
+        return candidate.absolute() if candidate.is_file() else None
     name = "basalt.exe" if WINDOWS else "basalt"
     found = shutil.which(name)
     return Path(found) if found is not None else None

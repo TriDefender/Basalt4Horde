@@ -322,20 +322,10 @@ async def test_maximum_output_input_has_real_geometry_and_saves_boundaries(size:
         assert app.saved[-1].card.max_length == tokens
 
 
-async def test_chat_features_are_named_supported_controls_with_auto_detection() -> None:
+async def test_chat_features_are_reported_without_manual_controls() -> None:
     app = CardApp()
     async with app.run_test(size=(200, 60)) as pilot:
         pane = await app.show_card(pilot)
-        seed = pane.query_one("#card-feature-seed")
-        tools = pane.query_one("#card-feature-tools")
-        vision = pane.query_one("#card-feature-vision")
-        assert seed.value and tools.value
-        assert not seed.disabled and not tools.disabled
-        assert vision.disabled
-        await pilot.click("#card-feature-seed")
-        await settle(pilot, app)
-        assert app.settings.card.chat_features == ["tools"]
-        assert not pane.query_one("#card-feature-seed").value
-        await activate(pilot, app, "card-auto-chat_features")
-        await settle(pilot, app)
-        assert app.settings.card.chat_features is None
+        assert "tools" in pane.query_one("#card-fields").render().plain
+        assert not pane.query("Checkbox")
+        assert not pane.query("#card-auto-chat_features")

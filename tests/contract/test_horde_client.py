@@ -7,6 +7,7 @@ small static transports for header capture and transport-failure mapping. No net
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -409,6 +410,23 @@ async def test_timeout_wraps_as_horde_error_status_0() -> None:
     await client.aclose()
     assert excinfo.value.status == 0
     assert excinfo.value.rc is None
+
+
+async def test_stalled_request_times_out_once_and_next_request_succeeds() -> None:
+    calls = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            await asyncio.Event().wait()
+        return httpx.Response(200, json={"workers": []})
+
+    async with HordeClient(BASE_URL, FAKE_KEY, transport=httpx.MockTransport(handle), timeout=0.05) as client:
+        with pytest.raises(HordeError) as error:
+            await asyncio.wait_for(client.pop({"name": "bridge"}), 2)
+        assert error.value.status == 0
+        assert await client.workers_mine() == {"workers": []}
+        assert calls == ["POST", "GET"]
 
 
 async def test_non_json_error_body_becomes_message_excerpt() -> None:

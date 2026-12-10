@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,8 @@ ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4E1"
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
 async def test_engine_managed_controls_post_actions_and_status_is_observed(size: tuple[int, int]) -> None:
     """Managed mode exposes launch/restart and reports load progress, not optimistic success."""
+    windows = sys.platform == "win32"
+    binary = r"C:\Program Files\Basalt\basalt.exe" if windows else "/opt/Basalt Engine/basalt"
     store = Store(Settings(engine=EngineSettings(mode="managed")))
     store.apply(
         EngineEvent(
@@ -34,7 +37,7 @@ async def test_engine_managed_controls_post_actions_and_status_is_observed(size:
                 load_percent=42.5,
                 model_id="active",
                 launch_argv=(
-                    "C:\\Program Files\\Basalt\\basalt.exe",
+                    binary,
                     "serve",
                     "--api-key-file",
                     "private-key-file",
@@ -58,7 +61,8 @@ async def test_engine_managed_controls_post_actions_and_status_is_observed(size:
         assert not app.query_one("#load-engine", HotZone).display
         assert plain_text(app.query_one("#engine-health")) == "Health: loading (42.5%)"
         assert app.query_one("#launch", HotZone).disabled
-        assert '"C:\\Program Files\\Basalt\\basalt.exe"' in plain_text(app.query_one("#engine-restart-command"))
+        quoted_binary = f'"{binary}"' if windows else f"'{binary}'"
+        assert quoted_binary in plain_text(app.query_one("#engine-restart-command"))
         assert "private-key-file" in plain_text(app.query_one("#engine-restart-command"))
         assert "fake-secret-value" not in plain_text(app.query_one("#engine-restart-command"))
         assert "processing" in plain_text(app.query_one("#engine-slots"))
@@ -262,14 +266,13 @@ async def test_engine_down_error_and_log_are_honest(tmp_path: Path, size: tuple[
             "#apply-restart",
         ):
             assert not app.query_one(selector, HotZone).display
-        assert app.query_one("#refresh-engine", HotZone).display
         assert_layout(app)
         app.save_screenshot(filename="engine.svg", path=str(tmp_path))
         assert (tmp_path / "engine.svg").is_file()
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
-async def test_engine_refresh_button_posts_refresh(size: tuple[int, int]) -> None:
+async def test_engine_view_updates_when_observed_model_changes(size: tuple[int, int]) -> None:
     store = Store()
     store.apply(EngineEvent(state="ready", facts=EngineFacts(reachable=True)))
     app = build_app(store=store, supervisor=FakeSupervisor())
@@ -279,10 +282,9 @@ async def test_engine_refresh_button_posts_refresh(size: tuple[int, int]) -> Non
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
-        before = store.state.last_refresh
-        await pilot.click(pane.query_one("#refresh-engine"))
+        app._on_bus_event(EngineEvent(state="ready", facts=EngineFacts(reachable=True, model_ids=("replacement",))))
         await settle(pilot, app)
-        assert store.state.last_refresh >= before
+        assert "replacement" in plain_text(pane.query_one("#engine-models"))
         assert_layout(app)
 
 

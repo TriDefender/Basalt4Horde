@@ -384,11 +384,10 @@ async def test_the_detail_block_shows_the_outcome_facts_of_a_finished_demo_job()
         assert detail["detail-progress"] == "progress posts 19"
         assert detail["detail-prep"] == "prep —"
         assert plain_text(pane.query_one("#detail-age", Static)).startswith("started")
-        # The detail block starts below the last row: no row paints over the title (and vice versa).
         title = pane.query_one("#job-detail-title", Static)
         rows = [r for r in pane.query("#jobs-scroll ClickableRow") if r.display]
         assert rows
-        assert all(row.region.y + row.region.height <= title.region.y for row in rows), (
+        assert all(row.region.right <= title.region.x for row in rows), (
             [row.region for row in rows],
             title.region,
         )

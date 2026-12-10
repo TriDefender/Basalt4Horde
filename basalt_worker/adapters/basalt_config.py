@@ -272,6 +272,29 @@ def load(path: Path) -> BasaltConfig:
     return BasaltConfig(path, data, digest, validate(data, config_path=path))
 
 
+def config_fit_max_tokens(config_path: Path | None) -> bool | None:
+    """Whether a Basalt config turns ``fit-max-tokens`` on for every model entry.
+
+    The card may only withdraw ``prompt_overflow_refused`` on a config that answers this for all
+    of its models: ``True`` when every entry has it on, ``False`` when every entry has it off,
+    ``None`` when the entries differ, the value is not a switch, or the config cannot be read.
+    """
+    if config_path is None or not config_path.is_file():
+        return None
+    try:
+        config = load(config_path)
+    except OSError:
+        return None
+    values: set[Any] = set()
+    for index in range(len(config.entries)):
+        value = config.effective(index, "fit-max-tokens")
+        if value is not None:
+            values.add(value)
+    if not values or not all(isinstance(value, bool) for value in values):
+        return None
+    return values.pop() if len(values) == 1 else None
+
+
 def discover_configs(dirs: Sequence[Path], *, recursive: bool = False) -> list[Path]:
     """List the ``*.json`` config files in ``dirs``, sorted by file name.
 
@@ -286,7 +309,11 @@ def discover_configs(dirs: Sequence[Path], *, recursive: bool = False) -> list[P
             continue
         pattern = "**/*.json" if recursive else "*.json"
         try:
-            found.extend(path for path in directory.glob(pattern) if path.is_file())
+            found.extend(
+                path
+                for path in directory.glob(pattern)
+                if not path.name.lower().endswith(".totals.json") and path.is_file()
+            )
         except OSError:
             continue
     return sorted(found, key=lambda path: path.name)

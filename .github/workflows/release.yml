@@ -1,0 +1,81 @@
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            asset: basalt-worker-windows-x64.zip
+          - os: ubuntu-22.04
+            asset: basalt-worker-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Verify release tag
+        if: github.event_name == 'push'
+        run: uv run --no-sync python -c "import os,tomllib,pathlib; from basalt_worker.constants import __version__; assert os.environ['GITHUB_REF_NAME'] == 'v'+__version__ == 'v'+tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version']"
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync pytest -q
+      - name: Build and smoke-test Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1 -Python ./.venv/Scripts/python.exe
+          Compress-Archive -Path dist/basalt-worker.exe,LICENSE,NOTICE -DestinationPath dist/${{ matrix.asset }}
+      - name: Build and smoke-test Linux executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          uv run --no-sync pyinstaller --clean --noconfirm packaging/basalt-worker.spec
+          exe="$PWD/dist/basalt-worker"
+          expected=$(uv run --no-sync python -m basalt_worker --version)
+          (
+            cd "$(mktemp -d)"
+            test "$("$exe" --version)" = "$expected"
+            "$exe" --help
+            "$exe" --config-dir "$PWD/config dir" --screenshot "$PWD/offline shots"
+            for pane in dashboard horde jobs worker engine engine_config model_card settings logs help; do
+              grep -q '<svg' "offline shots/$pane.svg"
+            done
+          )
+          tar -czf "dist/${{ matrix.asset }}" LICENSE NOTICE -C dist basalt-worker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish verified archives
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum basalt-worker-linux-x64.tar.gz basalt-worker-windows-x64.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes basalt-worker-linux-x64.tar.gz basalt-worker-windows-x64.zip SHA256SUMS

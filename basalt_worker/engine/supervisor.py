@@ -127,6 +127,7 @@ class WorkerSupervisor:
         maintenance_budget_s: float = 5.0,
         lock: InstanceLock | None = None,
         save_settings: Callable[[Settings], None] | None = None,
+        select_launch_config: Callable[[str | None], None] | None = None,
     ) -> None:
         self._settings = settings
         self._bus = bus
@@ -140,6 +141,7 @@ class WorkerSupervisor:
         self._maintenance_budget_s = maintenance_budget_s
         self._lock = lock
         self._save_settings = save_settings
+        self._select_launch_config = select_launch_config
         self._state = "unconfigured" if not horde_key else "stopped"
         self.card: ModelCard | None = None  # the current card; None before the first rebuild
         self.pop_body: dict[str, Any] = {}  # the body the next pop sends; {} while not ready
@@ -399,13 +401,15 @@ class WorkerSupervisor:
         except ValueError as exc:
             raise WorkerRefused(f"adapters: {exc}") from exc
         renamed = settings.worker.name != self._settings.worker.name
-        if renamed:
+        if renamed and self._horde_key:
             record = await self._lookup_record()
             if record is not None:
                 await self._horde.worker_modify(str(record.get("id")), name=settings.worker.name)
                 self.worker_id = str(record.get("id"))
             # without a record the horde learns the worker under its new name on the first pop
         self._settings = settings
+        if self._select_launch_config is not None:
+            self._select_launch_config(settings.engine.active_config)
         await self.set_show_prompts(settings.ui.show_prompts)  # a save re-syncs the session with the setting
         await self._refresh_advertisement()
         await self._bus.publish(

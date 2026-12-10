@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 
 from pydantic import ValidationError
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.markup import escape
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Collapsible, Input, Static
 from textual.worker import Worker, WorkerCancelled, get_current_worker
 
 from basalt_worker.config.settings import Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
-from basalt_worker.constants import BRIDGE_AGENT, __version__
 from basalt_worker.engine.ports import WorkerRefused
 from basalt_worker.tui.messages import FirstRunDone, SettingsSave
 from basalt_worker.tui.panes import Pane
@@ -27,6 +28,16 @@ _CHOICES = {
     "prompt-thinking": ("off", "on", "pass"),
     "log-level": ("DEBUG", "INFO", "WARNING", "ERROR"),
 }
+
+
+@dataclass
+class SettingsDraft:
+    base: Settings
+    fields: dict[str, str]
+    choices: dict[str, str]
+
+
+_drafts: WeakKeyDictionary[App, SettingsDraft] = WeakKeyDictionary()
 
 
 class SettingsPane(Pane):
@@ -48,27 +59,27 @@ class SettingsPane(Pane):
         self._submitted_settings: Settings | None = None
         self._initialized = False
         self._unconfigured = False
-        self._validated = False
-        self._validated_url: str | None = None
         self._key_committing = False
         self._key_worker: Worker[None] | None = None
+        self._ordinary_inputs: dict[str, Input] = {}
 
     def compose(self) -> ComposeResult:
         yield Static(self.TITLE, classes="section-title", id="pane-title")
         yield Static("", id="first-run", classes="muted")
-        yield Static("Horde API key", classes="muted")
-        yield Input(password=True, id="horde-key", placeholder="Enter Horde API key")
-        with Horizontal(id="key-actions"):
-            yield Button("Validate & save", id="validate-key", variant="primary")
-            yield Button("Cancel key entry", id="cancel-key")
-        yield Static("", id="key-result", classes="muted")
-        yield Static("Basalt API key · optional", classes="muted")
-        yield Input(password=True, id="basalt-key", placeholder="Enter Basalt key")
-        yield Button("Save Basalt key", id="save-basalt-key")
         with VerticalScroll(id="settings-fields"):
+            with Collapsible(title="API keys", id="credentials", collapsed=False):
+                yield Static("Horde API key", classes="muted")
+                yield Input(password=True, id="horde-key", placeholder="Enter Horde API key")
+                with Horizontal(id="key-actions"):
+                    yield Button("Connect to Horde", id="validate-key", variant="primary")
+                    yield Button("Cancel key entry", id="cancel-key")
+                yield Static("", id="key-result", classes="muted")
+                yield Static("Basalt API key · optional", classes="muted")
+                yield Input(password=True, id="basalt-key", placeholder="Enter Basalt key")
+                yield Button("Save Basalt key", id="save-basalt-key")
             for title, widget_id, password in (
                 ("Horde URL", "horde-url", False),
-                ("Name used to request jobs (rename an existing worker in Dashboard → Worker)", "worker-name", False),
+                ("Worker name on Horde", "worker-name", False),
                 ("Horde poll interval (seconds)", "poll-interval", False),
                 ("Monitor interval (seconds)", "monitor-interval", False),
                 ("Models refresh interval (seconds)", "models-interval", False),
@@ -77,7 +88,6 @@ class SettingsPane(Pane):
                 ("Basalt binary (blank = discover)", "engine-binary", False),
                 ("Python executable (blank = discover)", "engine-python", False),
                 ("Config directories (comma-separated)", "config-dirs", False),
-                ("Model directories (comma-separated)", "model-dirs", False),
                 ("Active config (blank = none)", "active-config", False),
                 ("Sampler policy", "sampler-policy", False),
                 ("Prompt thinking", "prompt-thinking", False),
@@ -95,7 +105,6 @@ class SettingsPane(Pane):
             yield Button("Save settings", id="save-settings", variant="primary")
             yield Button("Cancel edits", id="cancel-edits")
         yield Static("", id="settings-result", classes="muted")
-        yield Static(f"BasaltWorker v{__version__} · bridge agent {BRIDGE_AGENT} (fixed)", id="about", classes="muted")
 
     def render_state(self, state: UiState) -> None:
         if self._submitted_settings is not None and state.settings is self._submitted_settings:
@@ -111,11 +120,29 @@ class SettingsPane(Pane):
         self._settings = settings
         self._unconfigured = state.worker_state == "unconfigured"
         self.query_one("#first-run", Static).update(
-            "First run: validate a Horde key, then save settings." if self._unconfigured else ""
+            "First run: save any settings first. Connecting enables jobs as soon as the engine is ready."
+            if self._unconfigured
+            else ""
         )
         if changed or not self._initialized:
             self._fill(settings)
+            if not self._initialized:
+                self.query_one("#credentials", Collapsible).collapsed = not self._unconfigured
+                draft = _drafts.pop(self.app, None)
+                if draft is not None and draft.base == settings:
+                    for name, value in draft.fields.items():
+                        self._ordinary_inputs[name].value = value
+                    for group, choice in draft.choices.items():
+                        self._select(group, choice)
             self._initialized = True
+
+    def on_unmount(self) -> None:
+        if self._initialized:
+            _drafts[self.app] = SettingsDraft(
+                self._settings,
+                {name: widget.value for name, widget in self._ordinary_inputs.items()},
+                self._choices.copy(),
+            )
 
     def _fill(self, s: Settings) -> None:
         fields = {
@@ -128,11 +155,12 @@ class SettingsPane(Pane):
             "engine-binary": s.engine.binary or "",
             "engine-python": s.engine.python or "",
             "config-dirs": ", ".join(s.engine.config_dirs),
-            "model-dirs": ", ".join(s.engine.model_dirs),
             "active-config": s.engine.active_config or "",
         }
         for name, value in fields.items():
-            self.query_one(f"#{name}", Input).value = value
+            widget = self.query_one(f"#{name}", Input)
+            self._ordinary_inputs[name] = widget
+            widget.value = value
         self._select("mode", s.engine.mode)
         self._select("sampler-policy", s.worker.sampler_policy)
         self._select("prompt-thinking", s.worker.prompt_thinking)
@@ -214,20 +242,12 @@ class SettingsPane(Pane):
         except (ValueError, ValidationError, SettingsError, OSError, WorkerRefused) as exc:
             result.update(f"Key not saved: {escape(str(exc))}")
         else:
-            self._validated = True
-            self._validated_url = url
             self.query_one("#horde-key", Input).value = ""
             result.update(f"Validated for {escape(str(account.get('username', 'account')))}; key saved.")
         finally:
             self._key_worker = None
 
     def _save(self) -> None:
-        if self._unconfigured and (
-            not self._validated or self._validated_url != self.query_one("#horde-url", Input).value.strip()
-        ):
-            self.query_one("#settings-result", Static).update("Validate the Horde key before completing first run.")
-            return
-
         def read(name: str) -> str:
             return self.query_one(f"#{name}", Input).value.strip()
 
@@ -250,7 +270,6 @@ class SettingsPane(Pane):
                 binary=read("engine-binary") or None,
                 python=read("engine-python") or None,
                 config_dirs=_split(read("config-dirs")),
-                model_dirs=_split(read("model-dirs")),
                 active_config=read("active-config") or None,
             )
             d["ui"]["log_level"] = self._choices["log-level"]

@@ -15,12 +15,12 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import httpx
 
-from basalt_worker.adapters import basalt_config
 from basalt_worker.adapters.basalt_client import BasaltClient
+from basalt_worker.adapters.basalt_config import config_fit_max_tokens
 from basalt_worker.adapters.basalt_process import Spawner
 from basalt_worker.adapters.horde_client import HordeClient
 from basalt_worker.config import instance_lock, paths
@@ -33,29 +33,6 @@ from basalt_worker.engine.supervisor import WorkerSupervisor
 
 if TYPE_CHECKING:
     from basalt_worker.config.instance_lock import InstanceLock
-
-
-def config_fit_max_tokens(config_path: Path | None) -> bool | None:
-    """Whether a Basalt config turns ``fit-max-tokens`` on for every model entry.
-
-    The card may only withdraw ``prompt_overflow_refused`` on a config that answers this for all
-    of its models: ``True`` when every entry has it on, ``False`` when every entry has it off,
-    ``None`` when the entries differ, the value is not a switch, or the config cannot be read.
-    """
-    if config_path is None or not config_path.is_file():
-        return None
-    try:
-        config = basalt_config.load(config_path)
-    except OSError:
-        return None
-    values: set[Any] = set()
-    for index in range(len(config.entries)):
-        value = config.effective(index, "fit-max-tokens")
-        if value is not None:
-            values.add(value)
-    if not values or not all(isinstance(value, bool) for value in values):
-        return None
-    return values.pop() if len(values) == 1 else None
 
 
 @dataclass
@@ -167,6 +144,7 @@ def build_runtime(
         sleep=sleep,
         lock=lock,
         save_settings=save_settings if lock is not None else None,  # a read-only instance never persists
+        select_launch_config=engine.select_launch_config,
     )
     return Runtime(
         settings=settings,

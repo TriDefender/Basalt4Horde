@@ -4,9 +4,9 @@ horde state, and the skipped-reason lines — driven inside the real shell.
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from textual.widgets import Static
 
@@ -441,11 +441,13 @@ async def test_the_age_line_shows_the_answer_age() -> None:
     """A stamped answer gives 'answered 12 s ago' (the never-case is pinned by the empty-store test)."""
     store = Store(Settings())
     # Any answered poll stamps horde_last_ok_ts with the store's monotonic clock (apply's `now`).
-    store.apply(HordeEvent(kind="modes", payload={"maintenance_mode": False}), now=time.monotonic() - 12.2)
+    store.apply(HordeEvent(kind="modes", payload={"maintenance_mode": False}), now=100.0)
     app = build_app(store)
-    async with app.run_test(size=(80, 24)) as pilot:
-        pane = await open_horde(app, pilot)
-        assert plain_text(pane.query_one("#horde-age", Static)) == "answered 12 s ago"
+    with patch("basalt_worker.tui.panes.horde.time") as clock:
+        clock.monotonic.return_value = 112.2
+        async with app.run_test(size=(80, 24)) as pilot:
+            pane = await open_horde(app, pilot)
+            assert plain_text(pane.query_one("#horde-age", Static)) == "answered 12 s ago"
 
 
 async def test_the_modes_follow_the_schema_names_and_ignore_aliases() -> None:

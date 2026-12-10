@@ -40,7 +40,7 @@ TITLES = {
     "jobs": "Jobs",
     "worker": "Worker",
     "engine": "Engine",
-    "engine_config": "Engine config & weights",
+    "engine_config": "Engine config",
     "model_card": "Model card",
     "settings": "Settings",
     "logs": "Log",
@@ -389,7 +389,7 @@ async def test_help_navigation_lists_primary_destinations_and_nested_routes() ->
         ):
             assert f"{key}  {title}" in keys
         assert "Dashboard links  Horde and worker" in keys
-        assert "Engine link  Config and weights" in keys
+        assert "Engine link  Config files" in keys
         for row in (
             "s  start/stop the worker",
             "r  refresh",
@@ -401,42 +401,17 @@ async def test_help_navigation_lists_primary_destinations_and_nested_routes() ->
             assert row in keys
 
 
-async def test_help_mouse_sentence_is_shown() -> None:
-    """The dialect's promise appears word for word."""
-    app = PaneApp("help")
-    async with app.run_test(size=(200, 60)):
-        sentence = plain(app.pane.query_one("#mouse-sentence", Static))
-        assert sentence == (
-            "Everything that highlights when you point at it is clickable — list rows tint, cards and buttons carry a border."
-        )
+async def test_help_task_links_open_operator_panes() -> None:
+    from basalt_worker.tui.app import BridgeApp
 
-
-async def test_help_legend_widgets_exist_and_are_disabled() -> None:
-    """The legend shows one of each shared widget, all disabled."""
-    from basalt_worker.tui.widgets import ClickableRow, Pill, Sparkline, StatusCard
-
-    app = PaneApp("help")
-    async with app.run_test(size=(200, 60)):
-        legend = app.pane.query_one("#legend")
-        assert legend.query_one("#legend-button", HotZone).disabled
-        assert legend.query_one("#legend-card", StatusCard).disabled
-        assert legend.query_one("#legend-row", ClickableRow).disabled
-        pills = legend.query(Pill)
-        assert len(pills) == len(Pill.LEVELS) == 6
-        assert all(pill.disabled for pill in pills)
-        assert legend.query_one(Sparkline).disabled
-
-
-async def test_help_legend_activation_posts_nothing() -> None:
-    """Clicking or pressing enter on a legend widget posts nothing to the shell."""
-    app = PaneApp("help")
+    app = BridgeApp()
     async with app.run_test(size=(200, 60)) as pilot:
-        await pilot.click("#legend-button")
-        await pilot.click("#legend-card")
-        await pilot.click("#legend-row")
-        await pilot.press("enter")
-        await pilot.pause()
-        assert app.selected == []
+        for target in ("dashboard", "worker", "model_card"):
+            await pilot.press("?")
+            await pilot.pause()
+            assert await pilot.click(f"#nav-help-{target}")
+            await pilot.pause()
+            assert app.current_pane == target
 
 
 async def test_help_identity_line_shows_version_and_bridge_agent() -> None:
@@ -446,7 +421,6 @@ async def test_help_identity_line_shows_version_and_bridge_agent() -> None:
         identity = plain(app.pane.query_one("#identity", Static))
         assert f"BasaltWorker v{__version__}" in identity
         assert f"bridge agent {BRIDGE_AGENT}" in identity
-        assert "cannot be changed" in identity
 
 
 # --------------------------------------------------------------------------- #

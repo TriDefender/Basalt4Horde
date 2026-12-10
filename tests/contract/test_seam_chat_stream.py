@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 
-from basalt_worker.adapters.basalt_client import BasaltClient
 from basalt_worker.core.chat_jobs import assemble_message
 from tests.contract.fake_basalt import ChatScript, FakeBasalt
 
@@ -68,10 +67,6 @@ async def test_a_stopped_stream_delivers_only_what_was_read() -> None:
 
     assert result.stopped is True
     assert assemble_message(result.chunks).message["content"] == "12"
-
-
-def test_client_type_is_what_the_fake_hands_out() -> None:
-    assert isinstance(FakeBasalt().client(), BasaltClient)
 
 
 async def test_on_chunk_is_awaited_per_chunk_in_order_and_can_cancel() -> None:

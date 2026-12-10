@@ -218,11 +218,11 @@ def test_overrides_from_settings_maps_every_setting_and_turns_lists_into_tuples(
         max_length=2048,
         prompt_jobs=False,
         chat_jobs=False,
-        chat_features=("tools",),
+        chat_features=None,  # Old saved feature selections no longer override detection.
         image_transports=("url",),
         tools_max_temperature=0.5,
         priority_usernames=("alice",),
-        prompt_overflow_refused="on",
+        prompt_overflow_refused="auto",
     )
     assert overrides_from_settings(Settings()).chat_features is None  # None means auto
     assert overrides_from_settings(Settings()).priority_usernames == ()

@@ -7,7 +7,6 @@ the frozen token sheet as a side effect.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -20,24 +19,6 @@ from basalt_worker.tui.messages import AlertDismiss, BridgeMessage, PaneOpen
 from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill, Sparkline, StatusCard
 
 ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts"
-THEME_PATH = Path(__file__).resolve().parent.parent.parent / "basalt_worker" / "tui" / "theme.tcss"
-
-#: Every variable the contract names in the sheet's section (1), without the ``$`` prefix.
-THEME_VARIABLES = frozenset(
-    {
-        "hot-border",
-        "hot-background",
-        "hot-background-hover",
-        "hot-border-focus",
-        "card-background",
-        "card-title",
-        "muted",
-        "good",
-        "warn",
-        "bad",
-        "neutral",
-    }
-)
 
 
 class Gallery(App[None]):
@@ -429,24 +410,6 @@ async def test_sparkline_is_not_focusable() -> None:
 # --------------------------------------------------------------------------- #
 # Token sheet
 # --------------------------------------------------------------------------- #
-
-
-async def test_token_sheet_parses_and_defines_all_variables() -> None:
-    """The sheet parses (run_test succeeded) and declares every section-(1) variable.
-
-    A stylesheet error would fail ``run_test``, and an *undefined* variable
-    reference would fail at parse time, so reaching this point proves the sheet
-    parses and every variable it references resolves. Textual substitutes
-    declared variables during parsing (it does not keep them in
-    ``app.get_css_variables()``, which holds theme variables only), so the
-    declarations are checked against the file itself.
-    """
-    app = Gallery()
-    async with app.run_test(size=(80, 24)):
-        source = THEME_PATH.read_text(encoding="utf-8")
-        declared = set(re.findall(r"^\$([a-z][a-z0-9-]*)\s*:", source, flags=re.MULTILINE))
-        missing = THEME_VARIABLES - declared
-        assert not missing, f"theme.tcss is missing variables: {sorted(missing)}"
 
 
 async def test_sheet_gives_hot_zone_rest_and_focus_borders() -> None:

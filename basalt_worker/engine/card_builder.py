@@ -62,11 +62,9 @@ def overrides_from_settings(settings: Settings) -> CardOverrides:
         max_length=card.max_length,
         prompt_jobs=card.prompt_jobs,
         chat_jobs=card.chat_jobs,
-        chat_features=tuple(card.chat_features) if card.chat_features is not None else None,
         image_transports=tuple(card.image_transports) if card.image_transports is not None else None,
         tools_max_temperature=card.tools_max_temperature,
         priority_usernames=tuple(card.priority_usernames),
-        prompt_overflow_refused=card.prompt_overflow_refused,
     )
 
 
@@ -190,7 +188,7 @@ def derive(
     threads, context, vision = _model_config(engine, settings)
     overrides = overrides_from_settings(settings)
     configured = []
-    if type(threads) is int and 1 <= threads <= 64:
+    if type(threads) is int and 1 <= threads <= 64 and (engine.concurrency is None or threads < engine.concurrency):
         engine = replace(engine, concurrency=threads)
         configured.append("threads")
     if type(context) is int and context > 0:

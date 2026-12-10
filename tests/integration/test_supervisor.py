@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-import inspect
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -619,13 +618,6 @@ async def test_renaming_a_known_worker_renames_the_horde_record_too() -> None:
         await h.bus.wait_idle()
     assert record is not None and record["name"] == "bridge-beta"
     assert any(method == "PUT" for method, _path, _key in h.horde.calls)
-
-
-def test_request_exit_is_awaitable_because_the_port_declares_it_async() -> None:
-    """Anything written against SupervisorPort awaits it; a plain function would be awaited as None."""
-    assert inspect.iscoroutinefunction(WorkerSupervisor.request_exit)
-    for name in ("start_worker", "stop_worker", "set_maintenance", "engine_action", "run"):
-        assert inspect.iscoroutinefunction(getattr(WorkerSupervisor, name)), name
 
 
 # -- The pop error ladder (rule D) ----------------------------------------------------------------

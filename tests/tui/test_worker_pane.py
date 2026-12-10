@@ -317,7 +317,7 @@ async def test_demo_store_renders_facts_record_and_messages() -> None:
         agent = plain_text(pane.query_one("#fact-agent", Static))
         assert BRIDGE_AGENT in agent
         assert "(fixed)" in agent
-        assert plain_text(pane.query_one("#state-reason", Static)) == f"popping as {DEMO_WORKER_NAME}"
+        assert plain_text(pane.query_one("#state-reason", Static)) == f"Requesting jobs as {DEMO_WORKER_NAME}"
         pill = pane.query_one("#state", Pill)
         assert plain_text(pill) == "online"
         assert pill.has_class("level-ok")

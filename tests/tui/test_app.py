@@ -684,6 +684,71 @@ async def test_horde_error_on_info_save_opens_a_dialog_and_the_app_survives() ->
         assert fake.named("update_worker_info") == [{"info": "new info", "name": None, "team": None}]
 
 
+async def test_slow_write_allows_navigation_then_disconnect_does_not_replay_or_rename() -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    received: list[str] = []
+
+    class SlowWorker(FakeSupervisor):
+        async def update_worker_info(self, *, info=None, name=None, team=None) -> None:
+            received.append(name)
+            if len(received) == 1:
+                started.set()
+                await release.wait()
+                raise HordeError(0, None, "connection lost after sending")
+
+    app = build_app(supervisor=SlowWorker())
+    async with app.run_test(size=(100, 32)) as pilot:
+        original = app.settings.worker.name
+        app.post_message(WorkerInfoSave(name="unconfirmed-name"))
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            await asyncio.wait_for(pilot.click("#nav-jobs"), 2)
+            assert app.current_pane == "jobs"
+            assert received == ["unconfirmed-name"]
+        finally:
+            release.set()
+        await settle(pilot, app)
+        assert isinstance(app.screen, ErrorDialog)
+        assert app.settings.worker.name == original
+        await pilot.click("#ok")
+        app.post_message(WorkerInfoSave(name="operator-retry"))
+        await settle(pilot, app)
+        assert received == ["unconfirmed-name", "operator-retry"]
+        assert app.settings.worker.name == "operator-retry"
+
+
+@pytest.mark.parametrize("quit_while_pending", [True, False])
+async def test_queued_writes_keep_order_and_quit_cancels_unsent_work(quit_while_pending: bool) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    calls: list[str] = []
+
+    class HeldWorker(FakeSupervisor):
+        async def update_worker_info(self, *, info=None, name=None, team=None) -> None:
+            calls.append(info)
+            started.set()
+            await release.wait()
+
+    fake = HeldWorker()
+    app = build_app(supervisor=fake)
+    async with app.run_test(size=(100, 32)) as pilot:
+        for value in ("one", "two", "two", "three"):
+            app.post_message(WorkerInfoSave(info=value))
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            await asyncio.wait_for(pilot.pause(), 2)
+            assert calls == ["one"]
+            if quit_while_pending:
+                await asyncio.wait_for(pilot.press("q"), 2)
+                assert isinstance(app.screen, Confirm)
+                await pilot.press("enter")
+                await settle(pilot, app)
+                assert fake.named("request_exit") == [{}]
+        finally:
+            release.set()
+        await settle(pilot, app)
+        assert calls == (["one"] if quit_while_pending else ["one", "two", "three"])
+
+
 async def test_runtime_actions_without_a_supervisor_show_not_connected() -> None:
     """Detached shell: a runtime action shows the not-connected error and changes nothing.
 
@@ -1251,7 +1316,7 @@ def test_bridge_error_text_table() -> None:
     assert bridge_error_text(EngineError("stop", "busy")) == ("stop refused", "busy")
     refused = bridge_error_text(HordeError(403, "BAD", "nope"))
     assert refused == ("The horde refused", "status 403, rc BAD: nope")
-    assert "rc None" in bridge_error_text(HordeError(0, None, "unreachable"))[1]
+    assert "result is unknown" in bridge_error_text(HordeError(0, None, "unreachable"))[1]
     conflict = bridge_error_text(ConfigConflictError("conf.json changed on disk"))
     assert conflict == ("Config changed on disk", "conf.json changed on disk — Reload, or use Save as.")
     assert bridge_error_text(SettingsError("bad key"))[0] == "Invalid settings"

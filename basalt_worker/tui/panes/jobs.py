@@ -26,7 +26,6 @@ from textual.markup import escape
 from textual.widgets import Static
 
 from basalt_worker.engine.jobs_types import Outcome
-from basalt_worker.tui.job_table import JOB_HEADER, job_cells
 from basalt_worker.tui.messages import JobSelect, PrivacyToggle
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -166,8 +165,16 @@ class JobsPane(Pane):
     #detail-dropped, #detail-progress, #detail-prep, #job-text-title, #job-text {
         display: none;
     }
-    #job-detail-title {
-        margin-top: 1;
+    #jobs-split {
+        height: 1fr;
+    }
+    #jobs-scroll, #job-details {
+        width: 1fr;
+        height: 1fr;
+    }
+    #job-details {
+        border-left: solid $primary;
+        padding-left: 1;
     }
     #jobs-controls {
         width: 1fr;
@@ -187,11 +194,12 @@ class JobsPane(Pane):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
-    .job-row, .detail-line {
+    .job-row {
         height: 1;
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
+    .detail-line { height: auto; }
     #job-text-title {
         margin-top: 1;
     }
@@ -221,15 +229,17 @@ class JobsPane(Pane):
             yield HotZone(f"Filter: {self._filter.title()}", id="filter")
             yield HotZone("Prompt text: off", id="privacy", message=lambda: PrivacyToggle(None))
             yield Static("0 jobs · 0 running", classes="muted", id="job-count")
-        with VerticalScroll(classes="grow", id="jobs-scroll"):
-            yield Static(JOB_HEADER, classes="muted", id="jobs-header")
-            yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
-            yield Static("Job detail", classes="section-title", id="job-detail-title")
-            for line_id in _DETAIL_IDS:
-                yield Static("—", classes="detail-line muted", id=line_id)
-            yield Static("Select a job to see its details.", classes="muted", id="job-detail-empty")
-            yield Static("Prompt text", classes="section-title", id="job-text-title")
-            yield Static("Select a job.", id="job-text")
+        with Horizontal(id="jobs-split"):
+            with VerticalScroll(id="jobs-scroll"):
+                yield Static("State      Job ID", classes="muted", id="jobs-header")
+                yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
+            with VerticalScroll(id="job-details"):
+                yield Static("Job detail", classes="section-title", id="job-detail-title")
+                for line_id in _DETAIL_IDS:
+                    yield Static("—", classes="detail-line muted", id=line_id)
+                yield Static("Select a job to see its details.", classes="muted", id="job-detail-empty")
+                yield Static("Prompt text", classes="section-title", id="job-text-title")
+                yield Static("Select a job.", id="job-text")
 
     # --- state ----------------------------------------------------------------------
 
@@ -304,17 +314,8 @@ class JobsPane(Pane):
 
     @staticmethod
     def _cells(row: JobRow) -> tuple[str, ...]:
-        """The row's cells: state · kind · model · duration · reward · fault reason."""
-        return job_cells(
-            (
-                row.state,
-                row.kind or "—",
-                row.model or "—",
-                _fmt_duration(row),
-                _fmt_reward(row),
-                row.fault_reason or "—",
-            )
-        )
+        """Keep the state and identity visible beside the full detail pane."""
+        return (f"{row.state:<9}", row.job_id, row.kind or "—", row.model or "—", row.fault_reason or "")
 
     def _dom_id(self, job_id: str) -> str:
         """A DOM id for ``job_id``: every character outside Textual's id alphabet becomes ``_``, a

@@ -146,14 +146,13 @@ that converts a promised *refusal* into an actual *clamp*, so the bridge withdra
 
 ## 6. `threads`
 
-`threads` is **the engine's reported serving slots**: `concurrency.serving` from
-`GET /v1/status` (`adapters/engine_facts.py`, `_apply_status`), clamped to 1..50
+`threads` uses the engine's reported serving slots (`concurrency.serving` from
+`GET /v1/status`), capped by a valid matching model `max-running` and clamped to 1..50
 (`core/model_card.py`). It sizes two different things downstream: the pop body's
 concurrency declaration (how the horde measures the worker's power) and the number of
 concurrent job runner tasks the pop loop allows (`WorkerSupervisor.start_worker`,
-`engine/supervisor.py` — `Pool(threads=...)`). A missing slot count advertises 1, with the
-note *"engine reports no slot count; using 1"*. The config's `max-running` is **not** the
-source (see `docs/engine-management.md` §9).
+`engine/supervisor.py` — `Pool(threads=...)`). Without an engine slot count the bridge
+uses the matching configured limit, or 1 if neither value is known (see `docs/engine-management.md` §9).
 
 ## 7. Model names
 

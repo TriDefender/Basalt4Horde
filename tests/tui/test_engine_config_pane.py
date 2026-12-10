@@ -9,6 +9,7 @@ import pytest
 from textual.widgets import Input, Static, TextArea
 
 from basalt_worker.adapters import basalt_config
+from basalt_worker.engine.events import EngineEvent
 from basalt_worker.tui.app import BridgeApp
 from basalt_worker.tui.demo import demo_store
 from basalt_worker.tui.messages import EngineConfigSelect, PaneOpen
@@ -112,6 +113,51 @@ async def click_scrolled(pilot, pane: EngineConfigPane, selector: str) -> None:
     await pilot.click(selector)
 
 
+async def test_save_with_stopped_engine_does_not_offer_or_request_restart(tmp_path: Path) -> None:
+    path = tmp_path / "stopped.json"
+    path.write_text(json.dumps(VALID_DOC), encoding="utf-8")
+    supervisor = DiskObservingSupervisor(path)
+    app = make_app(config_dir=tmp_path, supervisor=supervisor)
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await open_config_pane(pilot, app)
+        app.post_message(EngineConfigSelect(str(path)))
+        app._on_bus_event(EngineEvent(state="down"))
+        await pilot.pause()
+        assert not pane.query_one("#config-apply-restart").display
+        pane.query_one("#port", Input).value = "9090"
+        await click_scrolled(pilot, pane, "#save-config")
+        await settle(pilot, app)
+        assert json.loads(path.read_text(encoding="utf-8"))["server"]["port"] == 9090
+        assert supervisor.named("engine_action") == []
+
+
+async def test_scan_and_select_single_config_ignores_totals_and_preserves_legacy_file(tmp_path: Path) -> None:
+    legacy = tmp_path / "old.json"
+    legacy.write_text(json.dumps(VALID_DOC | {"models": VALID_DOC["models"] * 2}), encoding="utf-8")
+    app = make_app(config_dir=tmp_path)
+    async with app.run_test(size=(100, 32)) as pilot:
+        pane = await open_config_pane(pilot, app)
+        path = tmp_path / "new-Config.json"
+        path.write_text(json.dumps(VALID_DOC), encoding="utf-8")
+        path.with_suffix(".totals.json").write_text("{}")
+        await click_scrolled(pilot, pane, "#scan-configs")
+        await pilot.pause()
+        rows = {row.cells[0]: row for row in pane.query("#config-list ClickableRow")}
+        assert set(rows) == {legacy.name, path.name}
+        await click_scrolled(pilot, pane, "#" + rows[path.name].id)
+        await settle(pilot, app)
+        assert app.settings.engine.active_config == str(path)
+        await click_scrolled(pilot, pane, "#" + rows[legacy.name].id)
+        await settle(pilot, app)
+        assert app.settings.engine.active_config == str(path)
+        assert "exactly one model" in str(pane.query_one("#config-status", Static).render())
+        assert json.loads(legacy.read_text())["models"] == VALID_DOC["models"] * 2
+        path.unlink()
+        await click_scrolled(pilot, pane, "#scan-configs")
+        await pilot.pause()
+        assert [row.cells[0] for row in pane.query("#config-list ClickableRow")] == [legacy.name]
+
+
 async def test_create_first_config_from_form_without_overwriting(tmp_path: Path) -> None:
     app = make_app(config_dir=tmp_path)
     async with app.run_test(size=(120, 45)) as pilot:
@@ -193,30 +239,12 @@ async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_p
     config_path = tmp_path / "basalt.json"
     external = {"version": 2, "server": {"port": 9090}, "engine": {}, "models": [{"model": "m.basalt"}]}
     config_path.write_text(json.dumps(VALID_DOC), encoding="utf-8")
-    weights_dir = tmp_path / "weights"
-    weights_dir.mkdir()
-    weight_path = weights_dir / "selected.basalt"
-    weight_path.write_bytes(b"model weights")
-    app = make_app(config_dir=tmp_path, weights_dir=weights_dir)
+    app = make_app(config_dir=tmp_path)
     async with app.run_test(size=(80, 24)) as pilot:
         pane = await open_config_pane(pilot, app)
         app.post_message(EngineConfigSelect(str(config_path)))
         await pilot.pause()
-        await click_scrolled(pilot, pane, "#scan-weights")
-        await pilot.pause()
-        assert "weight-0" in [widget.id for widget in pane.query("#weights-list ClickableRow")]
-        await pilot.click("#weight-0")
-        await pilot.pause()
-        assert (
-            json.loads(pane.query_one("#config-editor", TextArea).text)["models"][0]["model"]
-            == "weights/selected.basalt"
-        )
-        await click_scrolled(pilot, pane, "#weight-add-0")
-        await pilot.pause()
         edited = json.loads(pane.query_one("#config-editor", TextArea).text)
-        assert edited["models"][-1]["model"] == "weights/selected.basalt"
-        assert pane.query_one("#model-index", Input).value == "1"
-
         await click_scrolled(pilot, pane, "#toggle-json")
         edited["server"]["port"] = 9091
         pane.query_one("#config-editor", TextArea).text = json.dumps(edited)
@@ -227,7 +255,7 @@ async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_p
         assert save_as_path.is_file()
         saved_as = json.loads(save_as_path.read_text(encoding="utf-8"))
         assert saved_as["server"]["port"] == 9091
-        assert len(saved_as["models"]) == 2
+        assert len(saved_as["models"]) == 1
         assert app.open_config is not None and app.open_config.path == save_as_path
         await click_scrolled(pilot, pane, "#toggle-json")
         saved_as["server"]["port"] = 9092
@@ -318,7 +346,8 @@ async def test_structured_fields_edit_save_and_json_switch_on_real_shell(
         assert pane.query_one("#alias", Input).value == "edited-through-form"
         await click_scrolled(pilot, pane, "#save-config")
         await settle(pilot, app)
-        result = json.loads((tmp_path / "edited-through-form-Config.json").read_text(encoding="utf-8"))
+        result = json.loads(config_path.read_text(encoding="utf-8"))
+        assert not (tmp_path / "edited-through-form-Config.json").exists()
         assert result["server"]["host"] == "127.0.0.1"
         assert result["server"]["more-samplers"] == "on"
         assert result["engine"]["max-context"] == 32768

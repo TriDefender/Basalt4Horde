@@ -419,6 +419,12 @@ async def test_managed_mode_launches_its_own_engine_and_stops_it_on_exit(tmp_pat
     run = asyncio.create_task(run_runtime(runtime))
     await wait_until(lambda: runtime.engine.facts.reachable)
     assert spawner.handles == []
+    selected = tmp_path / "selected-Config.json"
+    selected.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    await runtime.worker.reload_settings(
+        settings.model_copy(update={"engine": settings.engine.model_copy(update={"active_config": str(selected)})})
+    )
+    assert spawner.handles == []
     await runtime.engine.action("launch")
     await wait_until(lambda: len(spawner.handles) == 1)
     handle = spawner.handles[0]
@@ -427,13 +433,17 @@ async def test_managed_mode_launches_its_own_engine_and_stops_it_on_exit(tmp_pat
         str(binary),
         "serve",
         "--config",
-        str(config),
+        str(selected),
         "--more-samplers",
         "on",
         "--api-key-file",
         str(work_dir / KEY_FILE_NAME),
     ]  # the default port adds no flag; the key itself never appears on the command line
     assert key_file.read_text(encoding="utf-8") == runtime.basalt_key  # private to the engine's lifetime
+    await runtime.worker.reload_settings(settings)
+    assert len(spawner.handles) == 1 and handle.alive
+    await runtime.worker.engine_action("restart")
+    assert spawner.plans[-1].argv[spawner.plans[-1].argv.index("--config") + 1] == str(config)
 
     await runtime.worker.request_exit()
     await asyncio.wait_for(run, 20)

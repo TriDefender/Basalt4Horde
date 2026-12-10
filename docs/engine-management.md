@@ -233,7 +233,7 @@ A successful control action refreshes the engine facts immediately so the UI fol
 |---|---|---|
 | `launch` | spawns the engine per §2; reports `running` if already up | refused (`EngineError`) |
 | `stop` | runs the §3 ladder; a no-op answer when nothing runs | refused |
-| `restart` | stop, then launch fresh | refused |
+| `restart` | replace the running owned process using the selected config; if stopped, stay stopped | refused |
 | `switch_model` / `load` | `POST /v1/load` with `{"model": <payload>}` (or `{}` for the default) | same HTTP call |
 | `unload` | `POST /v1/unload` | same |
 | `sleep` | `POST /sleep` | same |
@@ -307,9 +307,10 @@ directory (`_rebased`, `_rebase_field`); absolute and `~`-paths are left alone.
 stored as a POSIX-style relative path; anything else (including a `..`-escaping relative
 path) becomes an absolute string. Helpers: `add_model`, `set_model_file`, `remove_model`,
 `set_entry_value`, `set_server_value` (refuses to replace a non-object `server` section).
-Scanners for the UI: `discover_configs` (the `*.json` files in `engine.config_dirs`,
-sorted by name, recursive optional) and `scan_weights` (`*.basalt` files in
-`engine.model_dirs` with size and mtime, recursive by default).
+The editor scans `engine.config_dirs` for JSON configs, excluding `*.totals.json`.
+Each editable config describes one model. Enter the model file path in the form.
+Selecting a config sets the file used on the next managed launch or restart;
+selection and saving do not start a stopped engine.
 
 ## 9. `max-running` versus the advertised `threads`
 
@@ -319,15 +320,9 @@ Two different numbers:
   default) telling the engine how many requests to serve in parallel. The bridge only
   validates its shape when editing configs (`RUNNING_MAX = 64`, warning outside 1..64);
   Basalt decides what it really means.
-- **`threads`** on the horde pop is the bridge's own advertisement and comes **only from
-  the engine's runtime report**: `concurrency.serving` in `GET /v1/status`
-  (`_apply_status`, `adapters/engine_facts.py`), clamped to 1..50 for the horde
-  (`core/model_card.py`). When the engine reports no slot count, the card advertises 1
-  with the note *"engine reports no slot count; using 1"*.
-
-The card never reads the config file for this: the gather function accepts a
-`config_max_running` argument, but the frozen `EngineFacts` contract has no field for it
-(`engine_facts.gather_facts` docstring).
+- **`threads`** on the Horde pop uses the engine's reported serving slots, capped by
+  a valid `max-running` for the matching model. If only one is known, it uses that
+  value; if neither is known, it uses 1. The wire value is clamped to 1..50.
 
 ## 10. The vision probe policy
 

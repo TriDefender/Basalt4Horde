@@ -21,6 +21,7 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from functools import wraps
 from importlib import import_module
 from pathlib import Path
 from typing import Any, TypeVar
@@ -36,6 +37,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Header, Static
 
 from basalt_worker.adapters import basalt_config
+from basalt_worker.adapters.basalt_client import BasaltError
 from basalt_worker.adapters.basalt_config import BasaltConfig, ConfigConflictError, ConfigIssue, WeightFile
 from basalt_worker.adapters.horde_client import HordeClient, HordeError
 from basalt_worker.config import paths
@@ -71,6 +73,7 @@ from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 __all__ = ["BridgeApp", "ErrorDialog", "bridge_error_text"]
 
 ResultT = TypeVar("ResultT")
+CommandT = TypeVar("CommandT", bound=Message)
 _CREDENTIAL_INSTALL_TIMEOUT_S = 45.0
 
 #: The smallest terminal the interface is laid out for; below it the overlay takes over.
@@ -104,6 +107,8 @@ def bridge_error_text(exc: BaseException) -> tuple[str, str]:
         if isinstance(exc, EngineError):
             return (f"{exc.action} refused", exc.message)
         if isinstance(exc, HordeError):
+            if exc.status == 0:
+                return ("No reply from Horde", "The result is unknown. Refresh the worker record before retrying.")
             return ("The horde refused", f"status {exc.status}, rc {exc.rc}: {exc.message}")
         if isinstance(exc, ConfigConflictError):
             return ("Config changed on disk", f"{exc} — Reload, or use Save as.")
@@ -209,6 +214,44 @@ class QuitRequested(Message):
     """Internal: the quit confirm was answered with yes; exit once."""
 
 
+def _background_write(
+    action: Callable[[BridgeApp, CommandT], Awaitable[None]],
+) -> Callable[[BridgeApp, CommandT], Awaitable[None]]:
+    """Return to the message pump immediately. Serialize mutations, never replay them."""
+
+    @wraps(action)
+    async def schedule(app: BridgeApp, message: CommandT) -> None:
+        if app._quit_requested:
+            return
+        previous = app._last_write
+        if type(previous) is type(message) and previous is not None and vars(previous) == vars(message):
+            return
+        if app._pending_writes >= 32:
+            app.add_alert("warning", "Action not queued", "Wait for pending actions to finish.", "command-queue")
+            return
+        app._pending_writes += 1
+        app._last_write = message
+        app._update_request_status()
+
+        async def run() -> None:
+            try:
+                async with app._write_lock:
+                    if not app._quit_requested:
+                        await action(app, message)
+            except (HordeError, BasaltError, EngineError, WorkerRefused, OSError) as exc:
+                if not app._quit_requested:
+                    app._show_exception(exc)
+            finally:
+                app._pending_writes -= 1
+                if app._last_write is message:
+                    app._last_write = None
+                app._update_request_status()
+
+        app.run_worker(run(), group="operator-writes")
+
+    return schedule
+
+
 class BridgeApp(App[None]):
     """The BasaltWorker shell: header, sidebar, footer, the current pane, and the sixteen actions.
 
@@ -304,6 +347,7 @@ class BridgeApp(App[None]):
         width: auto;
         padding: 0 1;
     }
+    #request-status { width: auto; }
     """
 
     MIN_SIZE = MIN_SIZE
@@ -369,6 +413,10 @@ class BridgeApp(App[None]):
         self._current_pane_name = "settings" if first_run else "dashboard"
         self._pane_widget: Pane | None = None
         self._quit_requested = False
+        self._write_lock = asyncio.Lock()
+        self._pending_writes = 0
+        self._last_write: Message | None = None
+        self._refresh_pending = False
         self._flow_busy = False
         self._open_config: BasaltConfig | None = None
         self._config_issues: list[ConfigIssue] = []
@@ -462,6 +510,7 @@ class BridgeApp(App[None]):
                 Pill("", "muted", id="worker-pill"),
                 Pill("", "muted", id="engine-pill"),
                 Static("", id="kudos"),
+                Static("", id="request-status"),
                 id="header-status",
             )
         )
@@ -514,6 +563,11 @@ class BridgeApp(App[None]):
 
     # --- rendering -------------------------------------------------------------------
 
+    def _update_request_status(self) -> None:
+        if self.is_mounted:
+            for status in self.query("#request-status"):
+                status.update(f" · Pending: {self._pending_writes}" if self._pending_writes else "")
+
     def _refresh_ui(self) -> None:
         """Bring the header (name, pills, kudos), the sidebar selection and the pane up to date."""
         state = self._store.state
@@ -522,7 +576,7 @@ class BridgeApp(App[None]):
         self.query_one("#engine-pill", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
         self.query_one("#kudos", Static).update(_kudos_text(state.session))
         self._mark_sidebar()
-        if self._pane_widget is not None:
+        if self._pane_widget is not None and self._pane_widget.is_mounted:
             self._pane_widget.render_state(state)
         if self.read_only:
             self._disable_read_only_actions()
@@ -644,6 +698,11 @@ class BridgeApp(App[None]):
 
     def show_error(self, title: str, body: str) -> None:
         """Show a one-button error dialog; the shell keeps running behind it."""
+        if self._quit_requested:
+            return
+        if isinstance(self.screen, ModalScreen):
+            self.add_alert("error", title, body, key=f"action-error:{title}")
+            return
         self.push_screen(ErrorDialog(title, body))
 
     def bridge_error(self, exc: BaseException) -> tuple[str, str]:
@@ -691,6 +750,18 @@ class BridgeApp(App[None]):
         Raises:
             ValueError: No horde factory is configured, or the horde rejected the key.
         """
+        async with self._write_lock:
+            if self._quit_requested or (cancelled is not None and cancelled()):
+                raise asyncio.CancelledError
+            return await self._install_validated_key(key, url, cancelled, commit_state)
+
+    async def _install_validated_key(
+        self,
+        key: str,
+        url: str,
+        cancelled: Callable[[], bool] | None,
+        commit_state: Callable[[bool], None] | None,
+    ) -> dict[str, Any]:
         if self.read_only:
             raise WorkerRefused("another instance owns this worker; credentials cannot be changed here")
         if self._horde_factory is None:
@@ -743,7 +814,7 @@ class BridgeApp(App[None]):
             if commit_state is not None:
                 commit_state(False)
         self._horde_key = key
-        self.add_log("info", "horde API key saved; it applies the next time BasaltWorker starts")
+        self.add_log("info", "horde API key saved and active in this session")
         return account
 
     # --- actions ---------------------------------------------------------------------
@@ -800,6 +871,8 @@ class BridgeApp(App[None]):
         if self._quit_requested:
             return
         self._quit_requested = True
+        self.workers.cancel_group(self, "operator-writes")
+        self.workers.cancel_group(self, "horde-refresh")
         if self.read_only:
             self.exit()
             return
@@ -815,6 +888,7 @@ class BridgeApp(App[None]):
         """``PaneOpen``: switch ``#main`` to the message's pane."""
         await self._open_pane(message.pane)
 
+    @_background_write
     async def worker_start(self, message: WorkerStart) -> None:
         """``WorkerStart``: bring the pop loop up; a refusal becomes the error dialog."""
         if self.read_only:
@@ -853,6 +927,7 @@ class BridgeApp(App[None]):
                 return
             self.post_message(StopRequested(maintenance=message.maintenance, message=message.message))
 
+    @_background_write
     async def on_stop_requested(self, message: StopRequested) -> None:
         """Carry the confirmed stop out on the attached supervisor."""
         if self.read_only:
@@ -891,6 +966,7 @@ class BridgeApp(App[None]):
                 return
             self.post_message(MaintenanceRequested(on=True, message=message.message))
 
+    @_background_write
     async def on_maintenance_requested(self, message: MaintenanceRequested) -> None:
         """Carry the maintenance change out on the attached supervisor."""
         if self.read_only:
@@ -904,6 +980,7 @@ class BridgeApp(App[None]):
         except (WorkerRefused, HordeError) as exc:
             self._show_exception(exc)
 
+    @_background_write
     async def worker_info_save(self, message: WorkerInfoSave) -> None:
         """``WorkerInfoSave``: edit the horde record; adopt a new name into the settings."""
         if self.read_only:
@@ -915,7 +992,11 @@ class BridgeApp(App[None]):
         try:
             await supervisor.update_worker_info(info=message.info, name=message.name, team=message.team)
         except HordeError as exc:
-            self.show_error("The horde refused the change", f"status {exc.status}, rc {exc.rc}: {exc.message}")
+            if exc.status == 0:
+                self._show_exception(exc)
+            else:
+                self.show_error("The horde refused the change", f"status {exc.status}, rc {exc.rc}: {exc.message}")
+            return
         except WorkerRefused as exc:
             self._show_exception(exc)
             return
@@ -950,6 +1031,7 @@ class BridgeApp(App[None]):
                 return
             self.post_message(DeleteRequested(confirm_name=message.confirm_name))
 
+    @_background_write
     async def on_delete_requested(self, message: DeleteRequested) -> None:
         """Carry the confirmed deletion out on the attached supervisor."""
         if self.read_only:
@@ -966,17 +1048,32 @@ class BridgeApp(App[None]):
     async def refresh_sections(self, message: Refresh) -> None:
         """``Refresh``: stamp the refresh; for the horde sections, pull this key's workers."""
         self._store.mark_refresh()
-        if message.section in ("horde", "all") and self._horde_factory is not None and self._horde_key is not None:
-            client = self._horde_factory(self.settings.horde.url, self._horde_key)
-            try:
-                body = await client.workers_mine(type="text")
-                self._store.set_workers(body.get("workers") or [])
-            except HordeError as exc:
-                self.add_alert("warning", "Horde unreachable", f"status {exc.status}, rc {exc.rc}", key="horde-refresh")
-            finally:
-                await client.aclose()
+        if (
+            message.section in ("horde", "all")
+            and self._horde_factory
+            and self._horde_key
+            and not self._refresh_pending
+        ):
+            self._refresh_pending = True
+            self.run_worker(self._refresh_workers(self.settings.horde.url, self._horde_key), group="horde-refresh")
         self._refresh_ui()
 
+    async def _refresh_workers(self, url: str, key: str) -> None:
+        try:
+            assert self._horde_factory is not None
+            async with self._horde_factory(url, key) as client:
+                body = await client.workers_mine(type="text")
+            if (url, key) == (self.settings.horde.url, self._horde_key):
+                self._store.set_workers(body.get("workers") or [])
+                self._store.dismiss_alert("horde-refresh")
+                self._refresh_ui()
+        except HordeError as exc:
+            if (url, key) == (self.settings.horde.url, self._horde_key):
+                self.add_alert("warning", "Horde unreachable", f"status {exc.status}, rc {exc.rc}", key="horde-refresh")
+        finally:
+            self._refresh_pending = False
+
+    @_background_write
     async def card_override(self, message: CardOverride) -> None:
         """``CardOverride``: change one card override field, then run the settings-save steps."""
         if self.read_only:
@@ -993,12 +1090,14 @@ class BridgeApp(App[None]):
             return
         await self._apply_settings(settings)
 
+    @_background_write
     async def settings_save(self, message: SettingsSave) -> None:
         """``SettingsSave``: apply the message's settings through the shared save steps."""
         if self.read_only:
             return
         await self._apply_settings(message.settings)
 
+    @_background_write
     async def first_run_done(self, message: FirstRunDone) -> None:
         """``FirstRunDone``: identical to :meth:`settings_save`."""
         if self.read_only:
@@ -1036,6 +1135,7 @@ class BridgeApp(App[None]):
                 return
             self.post_message(EngineActionRequested(message.action, message.payload))
 
+    @_background_write
     async def on_engine_action_requested(self, message: EngineActionRequested) -> None:
         """Run the action on the attached supervisor; a refusal opens the error dialog."""
         if self.read_only:
@@ -1063,12 +1163,13 @@ class BridgeApp(App[None]):
         self._store.mark_refresh()
         self._refresh_ui()
 
+    @_background_write
     async def engine_config_save(self, message: EngineConfigSave) -> None:
         """``EngineConfigSave``: validate the document, save it safely, and re-target the editor."""
         if self.read_only:
             return
         if message.save_as:
-            self._save_config_destination(message)
+            await self._save_config_destination(message)
             return
         config = self._open_config
         if config is None:
@@ -1100,7 +1201,6 @@ class BridgeApp(App[None]):
         await self._apply_settings(Settings.model_validate(dump))
         self.add_log("info", f"engine config saved ({written}); restart Basalt to apply it")
 
-    @work(group="config-save")
     async def _save_config_destination(self, message: EngineConfigSave) -> None:
         with self._dialog_flow() as claimed:
             if not claimed or self.read_only:

@@ -132,6 +132,7 @@ class BasaltClient:
     ) -> None:
         self._api_key = api_key
         connect, read = timeout
+        self._request_deadline = connect + read
         self._client = httpx.AsyncClient(
             base_url=base_url,
             transport=transport,
@@ -165,27 +166,46 @@ class BasaltClient:
         auth: bool = True,
         params: dict[str, Any] | None = None,
         json_body: Any = None,
+        expect_rows: bool = False,
     ) -> Any:
         """Send one plain request; return the parsed JSON body or raise BasaltError."""
         try:
-            response = await self._client.request(
-                method, path, headers=self._headers(auth=auth), params=params, json=json_body
-            )
-        except httpx.HTTPError as exc:
+            async with asyncio.timeout(self._request_deadline):
+                response = await self._client.request(
+                    method, path, headers=self._headers(auth=auth), params=params, json=json_body
+                )
+        except (TimeoutError, httpx.HTTPError) as exc:
             raise BasaltError(0, "transport") from exc
         if not 200 <= response.status_code < 300:
             raise BasaltError(response.status_code, _classify(response.status_code, response.text))
-        return response.json()
+        body = self._decode_reply(response)
+        if expect_rows:
+            if isinstance(body, list) and all(isinstance(row, dict) for row in body):
+                return body
+        elif isinstance(body, dict):
+            return body
+        raise BasaltError(response.status_code, "http")
+
+    @staticmethod
+    def _decode_reply(response: httpx.Response) -> Any:
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise BasaltError(response.status_code, "http") from exc
 
     # --- probes ---------------------------------------------------------
 
     async def health(self) -> dict[str, Any]:
         """``GET /health`` without an auth header; a 503 starting body is returned, not raised."""
         try:
-            response = await self._client.get("/health", headers=self._headers(auth=False))
-        except httpx.HTTPError as exc:
+            async with asyncio.timeout(self._request_deadline):
+                response = await self._client.get("/health", headers=self._headers(auth=False))
+        except (TimeoutError, httpx.HTTPError) as exc:
             raise BasaltError(0, "transport") from exc
-        return response.json()
+        body = self._decode_reply(response)
+        if not isinstance(body, dict):
+            raise BasaltError(response.status_code, "http")
+        return body
 
     async def version(self) -> dict[str, Any]:
         """``GET /api/extra/version`` — the Basalt fingerprint."""
@@ -194,7 +214,10 @@ class BasaltClient:
     async def models(self) -> list[dict[str, Any]]:
         """``GET /v1/models`` — the router's model rows."""
         body: dict[str, Any] = await self._request_json("GET", "/v1/models")
-        return body["data"]
+        rows = body.get("data")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise BasaltError(200, "http")
+        return rows
 
     async def status(self) -> dict[str, Any]:
         """``GET /v1/status`` — full engine state."""
@@ -206,7 +229,7 @@ class BasaltClient:
 
     async def slots(self) -> list[dict[str, Any]]:
         """``GET /slots`` — one row per serving slot."""
-        return await self._request_json("GET", "/slots")
+        return await self._request_json("GET", "/slots", expect_rows=True)
 
     async def logs(self, after: int | None = None, limit: int = 200) -> dict[str, Any]:
         """``GET /api/logs?after=&limit=`` — log lines newer than ``after``."""

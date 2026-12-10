@@ -247,6 +247,7 @@ class HordePane(Pane):
         """
         super().__init__(id=id)
         self._state: UiState | None = None
+        self._account_details_open = False
         self._selected_worker_id: str | None = None  # the selected row's DOM id (local control state)
         self._workers_signature: tuple | None = None  # change detector for the worker rows
         self._skipped_signature: tuple | None = None  # change detector for the skip lines
@@ -277,6 +278,7 @@ class HordePane(Pane):
                 yield Pill("", "neutral", id="account-trusted")
                 yield Pill("", "neutral", id="account-suspicious")
                 yield Pill("", "neutral", id="account-invited")
+            yield ClickableRow(("Show account breakdown",), id="account-details-toggle")
             yield Static("", id="account-breakdown")
             yield Static("", classes="gap", id="account-usage")
             yield Static(ACCOUNT_EMPTY, classes="muted", id="account-empty")
@@ -360,8 +362,10 @@ class HordePane(Pane):
         account = state.account if isinstance(state.account, dict) else None
         has_account = account is not None
         self.query_one("#account-empty", Static).display = not has_account
-        for widget_id in ("#account-name", "#account-kudos", "#account-pills", "#account-breakdown", "#account-usage"):
+        for widget_id in ("#account-name", "#account-kudos", "#account-pills", "#account-details-toggle"):
             self.query_one(widget_id).display = has_account
+        for widget_id in ("#account-breakdown", "#account-usage"):
+            self.query_one(widget_id).display = has_account and self._account_details_open
         if account is None:
             return
         self.query_one("#account-name", Static).update(escape(f"username  {_text(account.get('username'))}"))
@@ -583,6 +587,13 @@ class HordePane(Pane):
     def on_hot_zone_selected(self, event: HotZone.Selected) -> None:
         """Select a clicked worker row (local state only — no message is posted)."""
         zone_id = event.hot_zone.id or ""
+        if zone_id == "account-details-toggle" and self._state is not None:
+            self._account_details_open = not self._account_details_open
+            self.query_one("#account-details-toggle", ClickableRow).cells = (
+                "Hide account breakdown" if self._account_details_open else "Show account breakdown",
+            )
+            self._render_account(self._state)
+            return
         if not zone_id.startswith(_ROW_PREFIX):
             return
         self._selected_worker_id = zone_id

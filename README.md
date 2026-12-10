@@ -35,8 +35,7 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-On Windows, once `scripts/build.ps1` and `packaging/basalt-worker.spec` are
-present, invoke the build from PowerShell:
+From the repository root on Windows, build with PowerShell:
 
 ```powershell
 uv sync --group dev
@@ -49,22 +48,23 @@ The script requires native Windows Python with PyInstaller installed, builds
 output. Optional `-Python`, `-Dist`, and `-Work` parameters select the Python
 executable and output/work directories.
 
-The Windows release with editable output limits is `dist\model-card-release\basalt-worker.exe`.
-From the repository root in PowerShell, launch it with:
+Start the default build and verify its SHA-256 against `dist\build-receipt.json`:
 
 ```powershell
-& .\dist\model-card-release\basalt-worker.exe
+Get-FileHash .\dist\basalt-worker.exe -Algorithm SHA256
+& .\dist\basalt-worker.exe
 ```
 
-Its matching `dist\model-card-release\build-receipt.json` records SHA-256
-`cfaf1eaa0d72c016d022d2ab14a4799c53b1f11d2c3515ec9c40ec2c06f1259d`.
-For the previous UI audit release,
-`dist\ui-audit\source-manifest.json` records SHA-256 hashes for the packaged
-application sources and locked build inputs; rebuild if any manifest entry
-differs from the current checkout. Before/after native SVG screenshots and the
-release evidence, including fresh 80×24 and 200×60 compact Dashboard captures,
-are under `tests/artifacts/ui-audit/release/`. The older
-`dist\prototype-final` executable is retained unchanged.
+If you pass `-Dist`, the executable and its matching receipt are both in that directory.
+
+### Release builds
+
+Run **Release** manually in GitHub Actions to test and build both native archives without
+publishing. Pushing a tag matching the project version (for example `v0.7.0`) runs the
+same checks and publishes the archives and `SHA256SUMS` only after both platforms pass.
+The Windows x64 ZIP contains `basalt-worker.exe`; the Linux x64 tarball contains
+`basalt-worker` and is built on Ubuntu 22.04 (glibc). Extract it and run `./basalt-worker`.
+Set the Basalt executable and model/config paths for the machine where the bridge runs.
 
 ### Windows source run
 
@@ -79,11 +79,11 @@ uv run python -m basalt_worker
 The worker starts once the local engine and Horde are ready. Use the Engine pane
 to inspect/manage the engine according to its mode, and Settings to configure
 connection and runtime values. With no resolved Horde key, the app opens
-Settings; enter the key and select **Validate & save**. Validation checks the
+Settings. Save any worker settings first, then enter the key and select
+**Connect to Horde**. Validation checks the
 account at the selected Horde URL before saving the credential and installing
 it in the current runtime. Then use **Save settings** to persist edited
-connection/engine settings. The audited release executable above is the
-packaged build identified by its receipt and source manifest.
+connection/engine settings.
 
 ## Configuration and credentials
 

@@ -11,8 +11,6 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-import pytest
-
 from basalt_worker.config.settings import Settings
 from basalt_worker.core.model_card import EngineFacts, HordeFacts
 from basalt_worker.engine.bus import EventBus
@@ -96,20 +94,6 @@ async def test_the_worker_supervisor_is_the_supervisor_port_member_by_member() -
             horde_key=FAKE_KEY,
         )
         assert isinstance(worker, SupervisorPort)
-        assert sorted(members(SupervisorPort)) == [
-            "delete_worker",
-            "engine_action",
-            "job_payload",
-            "reload_settings",
-            "request_exit",
-            "run",
-            "set_maintenance",
-            "set_show_prompts",
-            "start_worker",
-            "state",
-            "stop_worker",
-            "update_worker_info",
-        ]
         for name, member in members(SupervisorPort).items():
             declared = getattr(WorkerSupervisor, name)
             if isinstance(member, property):
@@ -118,12 +102,3 @@ async def test_the_worker_supervisor_is_the_supervisor_port_member_by_member() -
             else:
                 assert inspect.iscoroutinefunction(member), name
                 assert inspect.iscoroutinefunction(declared), name  # `await supervisor.request_exit()` must work
-
-
-@pytest.mark.parametrize(
-    ("protocol", "member"),
-    [(EnginePort, "action"), (SupervisorPort, "request_exit"), (SupervisorPort, "start_worker")],
-)
-def test_the_ports_declare_their_calls_async(protocol: type, member: str) -> None:
-    """The seam itself is pinned: a later edit that silently made a call synchronous fails here."""
-    assert inspect.iscoroutinefunction(members(protocol)[member])

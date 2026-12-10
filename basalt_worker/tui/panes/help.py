@@ -1,20 +1,17 @@
-"""Help pane — the keys table, the mouse sentence, a live legend and the program's identity.
-
-Everything shown is read-only documentation; the legend widgets are real shared
-widgets but disabled, so pointing the user at them cannot post anything.
-"""
+"""Operator shortcuts and links to common tasks."""
 
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import VerticalScroll
 from textual.markup import escape
 from textual.widgets import Static
 
 from basalt_worker.constants import BRIDGE_AGENT, __version__
+from basalt_worker.tui.messages import PaneOpen
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
-from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill, Sparkline, StatusCard
+from basalt_worker.tui.widgets import HotZone
 
 __all__ = ["HelpPane"]
 
@@ -28,11 +25,6 @@ PANE_KEYS: tuple[tuple[str, str], ...] = (
     ("6", "Logs"),
 )
 
-#: The sentence the dialect's promise is made of (shown verbatim).
-MOUSE_SENTENCE = (
-    "Everything that highlights when you point at it is clickable — list rows tint, cards and buttons carry a border."
-)
-
 
 class HelpPane(Pane):
     """Help pane: keys, mouse, legend, identity."""
@@ -40,32 +32,16 @@ class HelpPane(Pane):
     NAME = "help"
     TITLE = "Help"
 
-    DEFAULT_CSS = """
-    /* The legend widgets are content-sized; the row scrolls horizontally on narrow screens. */
-    #legend-button, #legend-card, #legend-row {
-        width: auto;
-    }
-    #legend Pill, #legend Sparkline {
-        width: auto;
-    }
-    """
-
     def compose(self) -> ComposeResult:
         yield Static(self.TITLE, classes="section-title", id="pane-title")
         with VerticalScroll(classes="grow"):
             yield Static(self._keys_text(), id="keys")
-            yield Static(MOUSE_SENTENCE, id="mouse-sentence", classes="muted gap")
-            with Horizontal(classes="row gap scroll", id="legend"):
-                yield HotZone("button", disabled=True, id="legend-button")
-                yield StatusCard("Card", "value", "hint", disabled=True, id="legend-card")
-                yield ClickableRow(("row", "cells"), disabled=True, id="legend-row")
-                for level in Pill.LEVELS:
-                    pill = Pill(level, level)
-                    pill.disabled = True
-                    yield pill
-                sparkline = Sparkline((1, 3, 2, 5, 4, 7))
-                sparkline.disabled = True
-                yield sparkline
+            for target, label in (
+                ("dashboard", "Check why jobs are not starting"),
+                ("worker", "Pause or resume this worker"),
+                ("model_card", "Change capabilities advertised to Horde"),
+            ):
+                yield HotZone(label, id=f"nav-help-{target}", message=lambda target=target: PaneOpen(target))
             yield Static(self._identity_text(), id="identity", classes="muted")
 
     def _keys_text(self) -> str:
@@ -73,11 +49,12 @@ class HelpPane(Pane):
         rows = [f"{key}  {title}" for key, title in PANE_KEYS]
         rows += [
             "Dashboard links  Horde and worker",
-            "Engine link  Config and weights",
+            "Engine link  Config files",
             "s  start/stop the worker",
             "r  refresh",
             "?  help",
             "q  quit (asks first)",
+            "ctrl+c / ctrl+q  quit",
             "tab / shift+tab  move the focus",
             "enter / space  activate",
         ]
@@ -85,10 +62,7 @@ class HelpPane(Pane):
 
     def _identity_text(self) -> str:
         """The identity line: version and bridge agent from the frozen constants, plus the caveat."""
-        return escape(
-            f"BasaltWorker v{__version__} · bridge agent {BRIDGE_AGENT}\n"
-            "The bridge agent is fixed in the program and cannot be changed."
-        )
+        return escape(f"BasaltWorker v{__version__} · bridge agent {BRIDGE_AGENT}")
 
     def render_state(self, state: UiState) -> None:
         """Nothing to do: the help pane is static documentation."""

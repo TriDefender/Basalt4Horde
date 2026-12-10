@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from basalt_worker.adapters.basalt_client import BasaltClient, BasaltError
+from basalt_worker.adapters.basalt_config import config_fit_max_tokens
 from basalt_worker.adapters.basalt_process import (
     EngineManager,
     ProcessError,
@@ -125,6 +126,7 @@ class EngineSupervisor:
         ``fit_max_tokens`` is handed through as given.
         """
         self._settings = settings
+        self._next_config = settings.engine.active_config
         self._bus = bus
         self._basalt = basalt
         self._basalt_key = basalt_key
@@ -194,6 +196,10 @@ class EngineSupervisor:
 
     # --- engine actions ---------------------------------------------------
 
+    def select_launch_config(self, path: str | None) -> None:
+        """Stage the config for the next process without touching a running engine."""
+        self._next_config = path
+
     async def action(self, action: str, payload: Any = None) -> dict[str, Any]:
         """Run one of :data:`~basalt_worker.engine.ports.ENGINE_ACTIONS`.
 
@@ -247,9 +253,12 @@ class EngineSupervisor:
         return {"status": "stopped"}
 
     async def _action_restart(self) -> dict[str, Any]:
-        """Stop whatever runs (a not-running engine is ignored), then launch fresh."""
+        """Replace a running owned process; only Launch can start a stopped engine."""
         if not self.managed:
             raise EngineError("restart", _ATTACHED_REFUSAL)
+        if self._manager is None or not self._manager.running:
+            await self._refresh_facts()
+            return {"status": "stopped"}
         self._user_stopped = True  # before stopping: the loop must not read this death as a crash
         self._reset_restart_bookkeeping()
         self._launch_argv = None
@@ -470,7 +479,7 @@ class EngineSupervisor:
                         title="Engine restarts given up",
                         body=(
                             f"The engine was restarted {_RESTART_BUDGET} times within an hour. "
-                            "Fix its config, then use Restart."
+                            "Fix its config, then use Launch."
                         ),
                         key="engine-restart-given-up",
                     )
@@ -527,7 +536,7 @@ class EngineSupervisor:
                     )
                 )
                 return False
-            raw_config = self._settings.engine.active_config
+            raw_config = self._next_config
             config = Path(raw_config) if raw_config else None
             if config is None or not config.is_file():
                 await self._bus.publish(
@@ -559,6 +568,7 @@ class EngineSupervisor:
                 )
                 return False
             self._manager = manager
+            self._watch._fit_max_tokens = config_fit_max_tokens(config)
             self._process = handle
             self._was_running = True
             self._user_stopped = False

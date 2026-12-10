@@ -14,7 +14,7 @@ from textual.markup import escape
 from textual.widgets import Input, Static
 
 from basalt_worker.core.model_card import EngineFacts
-from basalt_worker.tui.messages import EngineAction, Refresh
+from basalt_worker.tui.messages import EngineAction
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
 from basalt_worker.tui.widgets import HotZone, Pill
@@ -42,6 +42,7 @@ class EnginePane(Pane):
                 yield Pill("unknown", "muted", id="engine-state")
                 yield Static("", id="engine-mode", classes="muted")
             for key in (
+                "next-config",
                 "health",
                 "version",
                 "models",
@@ -56,11 +57,10 @@ class EnginePane(Pane):
                 for action, label in (
                     ("launch", "Launch"),
                     ("stop-engine", "Stop"),
-                    ("apply-restart", "Apply & restart"),
+                    ("apply-restart", "Restart engine…"),
                 ):
                     target = {"stop-engine": "stop", "apply-restart": "restart"}.get(action, action)
                     yield HotZone(label, id=action, message=lambda target=target: EngineAction(target))
-                yield HotZone("Refresh", id="refresh-engine", message=lambda: Refresh("engine"))
             with Horizontal(classes="engine-controls"):
                 for action in ("load-engine", "unload-engine", "sleep-engine", "wake-engine"):
                     target = action.removesuffix("-engine")
@@ -73,6 +73,10 @@ class EnginePane(Pane):
         facts = state.engine
         self.query_one("#engine-state", Pill).set(state.engine_state, self._level(state.engine_state))
         self._set("#engine-mode", "Managed" if state.engine_managed else "Attached")
+        next_config = self.query_one("#engine-next-config", Static)
+        next_config.display = state.engine_managed
+        active = state.settings.engine.active_config if state.settings else None
+        next_config.update(escape(f"Next launch config: {active or 'None selected'}"))
         health = "reachable" if facts.reachable else "down"
         if state.engine_state in ("down", "error"):
             health = "down"
@@ -95,11 +99,10 @@ class EnginePane(Pane):
         progress = f"{facts.load_percent:g}%" if facts.load_percent is not None else "—"
         self._set("#engine-progress", f"Load progress: {progress}" if facts.loading else "Load progress: —")
         self._set("#engine-log", "Recent engine log: " + (" | ".join(state.engine_log_tail) or "—"))
-        launch = self._launch_command(facts.launch_argv) if state.engine_managed else None
-        self._set(
-            "#engine-restart-command",
-            f"Restart command: {launch}" if launch else "Restart command: unavailable in attached mode",
-        )
+        command = "unavailable in attached mode"
+        if state.engine_managed:
+            command = self._launch_command(facts.launch_argv) or "not recorded"
+        self._set("#engine-restart-command", f"Restart command: {command}")
         for action in (
             "launch",
             "stop-engine",

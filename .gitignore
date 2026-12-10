@@ -14,4 +14,5 @@ bridgeData*.py
 .idea/
 .vscode/
 tests/artifacts/
+.tmp-verification/
 basalt-worker-smoke.spec

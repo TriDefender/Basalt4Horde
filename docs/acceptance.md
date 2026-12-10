@@ -44,7 +44,7 @@ completed owner acceptance.
    accept jobs as soon as the engine and Horde are ready.
 
 If the Horde key is missing, the app opens Settings. Enter the key and choose
-**Validate & save**; the app checks the account at the selected Horde URL before
+**Connect to Horde**; the app checks the account at the selected Horde URL before
 persisting it, then installs it in the runtime and arms the worker to start when
 ready. Press **Save settings** separately to persist edited URL, worker and
 engine settings. If no key prompt appears, check whether a secrets file or non-empty
@@ -55,7 +55,7 @@ interactive native terminal.
 ## Observe (minutes 10–20)
 
 From the repository root in PowerShell, run
-`& .\dist\ui-audit\basalt-worker.exe` (or use
+`& .\dist\basalt-worker.exe` after a default build (or use
 `uv run python -m basalt_worker` from the source checkout). Observe the
 Dashboard, Jobs and Log panes. Verify the configured engine is ready and the
 worker's advertised model/context/threads make sense before allowing it to run.

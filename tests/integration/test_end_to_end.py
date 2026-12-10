@@ -567,6 +567,7 @@ async def test_managed_config_max_running_restart_advertises_observed_slots(tmp_
     runtime.bus.subscribe(events.append)
     run = asyncio.create_task(run_runtime(runtime))
     try:
+        await runtime.engine.action("launch")
         await wait_until(lambda: runtime.engine.state == "ready")
         await runtime.worker.start_worker()
         await wait_until(lambda: bool(horde.pops), message="initial managed config did not lead to a pop")
