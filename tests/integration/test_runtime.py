@@ -417,6 +417,9 @@ async def test_managed_mode_launches_its_own_engine_and_stops_it_on_exit(tmp_pat
     assert runtime.basalt_key and runtime.basalt_key != KEY  # generated for this launch: the user set none
 
     run = asyncio.create_task(run_runtime(runtime))
+    await wait_until(lambda: runtime.engine.facts.reachable)
+    assert spawner.handles == []
+    await runtime.engine.action("launch")
     await wait_until(lambda: len(spawner.handles) == 1)
     handle = spawner.handles[0]
     key_file = work_dir / KEY_FILE_NAME
@@ -459,6 +462,7 @@ async def test_run_runtime_stops_the_engine_even_when_the_worker_loop_fails(
     )
 
     async def broken_run(**_kwargs: Any) -> None:  # the signature of ``run``: keyword-only options
+        await runtime.engine.action("launch")
         await wait_until(lambda: len(spawner.handles) == 1)  # the engine is up and owned …
         raise RuntimeError("the worker loop itself failed")  # … when the worker loop itself dies
 

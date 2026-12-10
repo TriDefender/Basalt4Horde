@@ -309,16 +309,11 @@ class EngineSupervisor:
     async def run(self) -> None:
         """Refresh, drain, supervise, sleep — until :meth:`stop` was called or cancellation.
 
-        In managed mode with ``auto_restart`` the owned engine is launched before the
-        first iteration (a failure alerts once and the loop keeps watching the HTTP
-        surface). The interval sleep is interruptible, so ``stop`` is honoured even when
+        The initial watch never launches a process. Auto-restart supervises a process
+        only after it has been launched explicitly. The sleep is interruptible even when
         the injected ``sleep`` would never finish. Nothing raises out of here except
         :class:`asyncio.CancelledError`.
         """
-        if not self._stop_event.is_set() and self.managed and self._settings.engine.auto_restart:
-            self._reset_restart_bookkeeping()
-            if self._manager is None or not self._manager.running:
-                await self._launch()
         try:
             while not self._stop_event.is_set():
                 await self._watch.refresh()
@@ -397,7 +392,7 @@ class EngineSupervisor:
         """Track the watch's down state: one alert per episode; in managed + auto-restart
         mode a 30-s down with a running process counts as dead (stop it, schedule a restart).
         """
-        if self._watch.state != "down":
+        if self._watch.state != "down" or (self.managed and (self._manager is None or self._user_stopped)):
             self._down_since = None
             self._down_alerted = False
             return

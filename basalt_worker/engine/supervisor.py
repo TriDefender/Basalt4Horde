@@ -47,7 +47,7 @@ from basalt_worker.engine.job_chat import run_chat_job
 from basalt_worker.engine.job_prompt import adapter_set, run_prompt_job
 from basalt_worker.engine.jobs_types import JobContext
 from basalt_worker.engine.pool import Pool
-from basalt_worker.engine.ports import EnginePort, HordeFactsSource, WorkerRefused
+from basalt_worker.engine.ports import EngineError, EnginePort, HordeFactsSource, WorkerRefused
 
 if TYPE_CHECKING:
     from basalt_worker.config.settings import Settings
@@ -227,9 +227,22 @@ class WorkerSupervisor:
             raise WorkerRefused("the worker is exiting")
         await self._refresh_advertisement()
         if self._adv is None or not self._adv.ready:
+            if self._engine.managed and self._engine.state in ("down", "starting", "loading"):
+                if self._resume_when_ready:
+                    return
+                if self._engine.state == "down":
+                    try:
+                        await self._engine.action("launch")
+                    except EngineError as exc:
+                        raise WorkerRefused(str(exc)) from exc
+                self._resume_when_ready = True
+                await self._set(
+                    "stopped", "Engine is loading, horde worker will be launched once the engine is available"
+                )
+                self._take_resume_task()
+                return
             reason = self._adv.reason if self._adv is not None else self.not_ready_reason
             raise WorkerRefused(f"cannot start: {reason}")
-        self.stats = SessionStats.start(self._clock())
         await self._set("starting", "bringing the pop loop up")
         try:
             proceed = await self._clear_stale_maintenance()
@@ -541,7 +554,7 @@ class WorkerSupervisor:
             )
             self._stop_pool()
             return
-        if exc.status in (401, 403) or exc.rc == "InvalidAPIKey":
+        if exc.status == 401 or exc.rc == "InvalidAPIKey":
             await self._set("error", exc.message)
             await self._bus.publish(
                 AlertEvent(level="error", title="Horde API key rejected", body=exc.message, key="horde-key")
@@ -686,6 +699,16 @@ class WorkerSupervisor:
         if record is None:
             return
         await self._bus.publish(StatsEvent(snapshot=self.stats.to_snapshot(now)))
+        if record.kudos is not None:
+            await self._bus.publish(
+                LogEvent(
+                    level="info",
+                    message=(
+                        f"Job {event.job_id}: {record.kudos:.1f} kudos · total {self.stats.kudos_total:.1f}"
+                        f" · {self.stats.kudos_per_job():.1f} kudos/job · {self.stats.kudos_per_hour(now):.1f} kudos/hr"
+                    ),
+                )
+            )
         if event.kind == "submitted":
             self._fault_guard_fired = False  # the episode ends with the next submitted job
         if self._fault_guard_fired or not should_alert_faults(self.stats):

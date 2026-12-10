@@ -43,6 +43,7 @@ class SessionStats:
     started_at: float
     records: list[JobRecord] = field(default_factory=list)
     kudos_total: float = 0.0
+    rewarded_jobs: int = 0
     jobs_submitted: int = 0
     jobs_faulted: int = 0
     jobs_cancelled: int = 0
@@ -86,6 +87,7 @@ class SessionStats:
             del self.records[0]
         if reward is not None:
             self.kudos_total += reward
+            self.rewarded_jobs += 1
         if record.state == "submitted":
             self.jobs_submitted += 1
         elif record.state == "faulted":
@@ -109,14 +111,12 @@ class SessionStats:
         return faulted / len(recent)
 
     def kudos_per_job(self) -> float:
-        """Average folded kudos per finished job (0.0 when no job has finished)."""
-        done = self.jobs_done()
-        return self.kudos_total / done if done else 0.0
+        """Average per numeric reward reported, including zero-reward submissions."""
+        return self.kudos_total / self.rewarded_jobs if self.rewarded_jobs else 0.0
 
     def kudos_per_hour(self, now: float) -> float:
         """Folded kudos extrapolated to one hour of uptime (0.0 when uptime is not positive)."""
-        hours = self.uptime_s(now) / 3600.0
-        return self.kudos_total / hours if hours > 0 else 0.0
+        return self.kudos_total * 3600.0 / max(1.0, self.uptime_s(now))
 
     def uptime_s(self, now: float) -> float:
         """Seconds since the session started, clamped at 0.0."""

@@ -153,9 +153,9 @@ def test_kudos_per_hour_and_zero_uptime_guard() -> None:
     for offset in range(2):
         stats.fold(make_event("submitted", job_id=f"j{offset}", outcome=outcome), now=float(offset))
     assert stats.kudos_per_hour(now=3600.0) == 120.0
-    assert stats.kudos_per_hour(now=0.0) == 0.0  # zero uptime guarded
+    assert stats.kudos_per_hour(now=0.0) == 432000.0  # one-second minimum
     assert stats.uptime_s(now=0.0) == 0.0
-    assert stats.kudos_per_hour(now=-1.0) == 0.0  # clock before session start clamps to zero uptime
+    assert stats.kudos_per_hour(now=-1.0) == 432000.0
 
 
 def test_kudos_per_minute_bucket_edges_put_boundary_records_in_older_bucket() -> None:
@@ -227,7 +227,7 @@ def test_to_snapshot_exposes_exactly_the_ui_keys() -> None:
     assert snapshot["jobs_faulted"] == 1
     assert snapshot["jobs_cancelled"] == 0
     assert snapshot["jobs_abandoned"] == 0
-    assert snapshot["kudos_per_job"] == 2.5
+    assert snapshot["kudos_per_job"] == 5.0
     assert snapshot["uptime_s"] == 40.0
     assert snapshot["fault_rate"] == 0.5
     assert snapshot["kudos_per_minute"] == stats.kudos_per_minute(40.0)

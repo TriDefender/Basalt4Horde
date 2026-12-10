@@ -369,7 +369,7 @@ async def test_exactly_one_pop_per_interval_regardless_of_thread_count() -> None
 
 async def test_no_pop_while_every_runner_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(worker=WorkerSettings(name=NAME), card=CardOverrideSettings(threads=1))
-    async with harness(settings=settings) as h:
+    async with harness(settings=settings, fact_changes={"concurrency": 1}) as h:
         gate = asyncio.Event()
         records: list[RecordedJob] = []
         monkeypatch.setattr(supervisor_module, "run_prompt_job", recording_runner(h.clock, records, gate=gate))
@@ -734,6 +734,20 @@ async def test_a_refused_pop_moves_to_error_with_a_pop_refused_alert() -> None:
         assert len(h.horde.pops) == 1
 
 
+async def test_pop_permission_403_is_not_classified_as_a_rejected_key() -> None:
+    async with harness() as h:
+        h.horde.add_worker(NAME)
+        h.horde.next_pop_error = (403, {"rc": "NotModerator", "message": "moderator access required"})
+        await h.sup.start_worker()
+        await wait_until(lambda: h.sup.state == "error")
+        await h.bus.wait_idle()
+        assert h.alerts("horde-key") == []
+        alerts = h.alerts("pop-refused")
+        assert len(alerts) == 1
+        assert "403" in alerts[0].body and "NotModerator" in alerts[0].body
+        assert len(h.horde.pops) == 1
+
+
 # -- The advertisement (rule C) -------------------------------------------------------------------
 
 
@@ -1014,6 +1028,27 @@ async def test_start_when_ready_waits_for_the_engine_and_needs_no_further_ask() 
         await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
         await wait_until(lambda: h.sup.state == "online")
         await wait_until(lambda: len(h.timing.pop_times) >= 1)
+
+
+async def test_manual_managed_start_waits_for_ready_and_launches_only_once() -> None:
+    async with harness() as h:
+        h.engine.managed = True
+        h.engine.state = "down"
+        h.engine.facts.reachable = False
+        assert not h.engine.actions
+        await h.sup.start_worker()
+        await h.sup.start_worker()
+        await h.wait_idle()
+        assert h.engine.actions == [("launch", None)]
+        assert (
+            h.of(WorkerEvent)[-1].detail
+            == "Engine is loading, horde worker will be launched once the engine is available"
+        )
+        assert not h.timing.pop_times
+        h.engine.facts = dataclasses.replace(h.engine.facts, reachable=True)
+        ready(h)
+        await h.bus.publish(EngineEvent(state="ready", facts=h.engine.facts))
+        await wait_until(lambda: bool(h.timing.pop_times))
 
 
 async def test_an_explicit_stop_disarms_the_launch_start() -> None:

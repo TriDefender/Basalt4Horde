@@ -314,6 +314,8 @@ async def test_managed_run_launches_once_with_exact_plan_and_key_file(tmp_path: 
     )
     task = rig.start_run()
     await run_until(task, lambda: len(rig.clock.sleeps) >= 2)
+    assert not rig.handles
+    await rig.supervisor.action("launch")
     assert rig.plans == [expected]  # the exact argv/env of build_launch_plan
     assert rig.supervisor.facts.launch_argv == tuple(expected.argv)
     assert FAKE_KEY not in " ".join(rig.supervisor.facts.launch_argv or ())
@@ -331,6 +333,8 @@ async def test_managed_run_launches_once_with_exact_plan_and_key_file(tmp_path: 
 
 async def test_missing_binary_alerts_once_and_never_spawns(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", binary=False)
+    with pytest.raises(EngineError):
+        await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until(task, lambda: len(rig.clock.sleeps) >= 4)  # keep looping: still only one alert
     await rig.supervisor.stop()
@@ -347,6 +351,8 @@ async def test_missing_binary_alerts_once_and_never_spawns(tmp_path: Path) -> No
 @pytest.mark.parametrize("active_config", [False, "missing"], ids=["unset", "missing-file"])
 async def test_missing_config_alerts_once_and_never_spawns(tmp_path: Path, active_config: bool | str) -> None:
     rig = make_rig(tmp_path, mode="managed", active_config=active_config)
+    with pytest.raises(EngineError):
+        await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until(task, lambda: len(rig.clock.sleeps) >= 4)
     await rig.supervisor.stop()
@@ -375,6 +381,7 @@ async def test_auto_restart_off_does_not_launch_at_run_start(tmp_path: Path) -> 
 async def test_death_schedules_restart_exactly_at_the_backoff_delay(tmp_path: Path) -> None:
     """First back-off step is 10 s: nothing at +9.75 s (steps of 0.25 keep floats exact), launch at +10 s."""
     rig = make_rig(tmp_path, mode="managed", interval=0.25)
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until_clock(task, rig.clock, 1000.5)  # two iterations done, third one refreshing
     rig.handles[0].alive = False  # the engine dies between iterations
@@ -392,6 +399,7 @@ async def test_death_schedules_restart_exactly_at_the_backoff_delay(tmp_path: Pa
 
 async def test_three_restarts_within_an_hour_give_up_until_explicit_launch(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", interval=1.0)
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     for death_at, expected_handles in ((1002.0, 2), (1014.0, 3), (1035.0, 4)):
         await run_until_clock(task, rig.clock, death_at)
@@ -421,6 +429,7 @@ async def test_three_restarts_within_an_hour_give_up_until_explicit_launch(tmp_p
 
 async def test_stop_action_resets_bookkeeping_and_does_not_relaunch(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", interval=1.0)
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until_clock(task, rig.clock, 1002.0)
     rig.handles[0].alive = False
@@ -460,6 +469,7 @@ async def test_unreachable_engine_alerts_once_per_down_episode(tmp_path: Path) -
 
 async def test_thirty_seconds_down_with_running_managed_process_kills_and_restarts(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", interval=1.0)
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until(task, lambda: len(rig.handles) >= 1)  # auto-launch at run start
     rig.fake.down = True
@@ -497,6 +507,7 @@ async def test_death_with_auto_restart_off_alerts_engine_exited_once(tmp_path: P
 
 async def test_engine_output_becomes_debug_log_events_and_is_capped(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, mode="managed", interval=1.0)
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until(task, lambda: len(rig.handles) >= 1)
     for number in range(505):
@@ -677,6 +688,7 @@ async def test_an_engine_that_never_becomes_ready_raises_one_start_timeout_alert
     """Alive but never ready is neither "down" nor "crashed": only the start timeout tells a hung start."""
     rig = make_rig(tmp_path, mode="managed")
     rig.fake.starting = True  # health answers 503 "starting" forever
+    await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until_clock(task, rig.clock, rig.clock() + 9.75)  # inside the 10 s start timeout
     assert rig.alerts("engine-start-timeout") == []
@@ -717,11 +729,13 @@ async def test_a_user_launch_during_the_automatic_launch_spawns_one_engine_not_t
     spawner = GatedSpawner()
     rig = make_rig(tmp_path, mode="managed", spawn=spawner)  # type: ignore[arg-type]
     task = rig.start_run()
-    await asyncio.wait_for(spawner.entered.wait(), 5)  # the automatic launch is parked inside the spawner
+    first_launch = asyncio.create_task(rig.supervisor.action("launch"))
+    await asyncio.wait_for(spawner.entered.wait(), 5)
     user_launch = asyncio.create_task(rig.supervisor.action("launch"))
     for _ in range(4):
         await asyncio.sleep(0)  # the explicit launch runs up to its wait
     spawner.gate.set()
+    await first_launch
     assert await asyncio.wait_for(user_launch, 5) == {"status": "launched", "pid": 424242}
     await run_until_clock(task, rig.clock, rig.clock() + 1.0)
     assert len(spawner.plans) == 1  # one engine: the second request found the first and did not spawn
@@ -732,6 +746,8 @@ async def test_a_user_launch_during_the_automatic_launch_spawns_one_engine_not_t
 async def test_a_managed_launch_without_an_engine_key_alerts_and_never_spawns(tmp_path: Path) -> None:
     """The launch plan names a key file: without a key the engine could not start, so say that instead."""
     rig = make_rig(tmp_path, mode="managed", basalt_key=None)
+    with pytest.raises(EngineError):
+        await rig.supervisor.action("launch")
     task = rig.start_run()
     await run_until(task, lambda: bool(rig.alerts("engine-key")))
     await rig.supervisor.stop()

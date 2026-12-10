@@ -179,7 +179,7 @@ def build_runtime(
         horde_key=horde_key,
         basalt_key=engine_key,
         lock=lock,
-        start_when_ready=start_when_ready,
+        start_when_ready=start_when_ready and settings.engine.mode != "managed",
     )
 
 
