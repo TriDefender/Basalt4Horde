@@ -510,6 +510,17 @@ async def test_layout_holds_at_both_sizes_with_both_stores(
         assert_layout(app)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_maintenance_hint_fits_the_input(size: tuple[int, int]) -> None:
+    """The maintenance input explains its blank-value behavior at both target widths."""
+    app = worker_app(demo_store())
+    async with app.run_test(size=size) as pilot:
+        await open_worker(app, pilot)
+        field = app.query_one("#maintenance-message", Input)
+        assert field.placeholder == "Blank uses default message"
+        assert field.size.width >= len(field.placeholder) + 2
+
+
 async def test_a_screenshot_of_the_demo_session_is_written() -> None:
     """One SVG of the worker pane at 200×60 lands in tests/artifacts/panes/."""
     ARTIFACTS.mkdir(parents=True, exist_ok=True)

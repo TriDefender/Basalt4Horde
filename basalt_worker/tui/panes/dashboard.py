@@ -25,6 +25,7 @@ from textual.events import Resize
 from textual.markup import escape
 from textual.widgets import Static
 
+from basalt_worker.tui.job_table import JOB_HEADER, job_cells
 from basalt_worker.tui.messages import AlertDismiss, JobSelect, PaneOpen, WorkerStart, WorkerStop
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -40,18 +41,6 @@ _STOP_STATES = frozenset({"online", "starting", "draining"})
 
 #: Jobs shown in the recent-jobs section, newest first.
 _MAX_JOB_ROWS = 10
-
-#: The recent-jobs table. ``(heading, width, alignment)``. Widths are fixed so the header
-#: and every row share column starts; a value longer than its column is cut, and the row's
-#: own ellipsis cuts the line when the pane is narrower than the table.
-_JOB_COLUMNS: tuple[tuple[str, int, str], ...] = (
-    ("state", 9, "<"),
-    ("kind", 6, "<"),
-    ("model", 12, "<"),
-    ("duration", 8, ">"),
-    ("reward", 6, ">"),
-    ("fault", 16, "<"),
-)
 
 #: Characters allowed in a Textual DOM id (see ``textual.dom.check_identifiers``).
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_-]")
@@ -110,20 +99,6 @@ def _duration_cell(row: JobRow) -> str:
     return _MISSING if row.duration_s is None else f"{row.duration_s:.1f}s"
 
 
-def _fit(text: str, width: int, align: str) -> str:
-    """One table cell: cut to ``width`` (with an ellipsis when cut), then pad."""
-    if len(text) > width:
-        text = text[: max(0, width - 1)] + "…" if width else ""
-    return f"{text:<{width}}" if align == "<" else f"{text:>{width}}"
-
-
-def _table_line(cells: tuple[str, ...]) -> str:
-    """A header or a row, joined the way :class:`ClickableRow` joins its cells."""
-    return "  ".join(
-        _fit(cell, width, align) for cell, (_heading, width, align) in zip(cells, _JOB_COLUMNS, strict=True)
-    )
-
-
 def _pill_level(alert_level: str) -> str:
     """Map an alert level onto one of :data:`Pill.LEVELS`."""
     return {"info": "info", "warning": "warn", "error": "error"}.get(alert_level, "neutral")
@@ -138,8 +113,8 @@ class DashboardPane(Pane):
     DEFAULT_CSS = """
     .stat-card {
         width: 1fr;
-        text-wrap: nowrap;
-        text-overflow: ellipsis;
+        text-wrap: wrap;
+        text-overflow: clip;
     }
     /* Horizontal's own default is height 1fr, which would swallow the pane. */
     #cards {
@@ -149,10 +124,9 @@ class DashboardPane(Pane):
     #cards.-narrow {
         layout: grid;
         grid-size: 2 2;
-        grid-rows: 5;
         grid-columns: 1fr 1fr;
         grid-gutter: 1 1;
-        height: 11;
+        height: auto;
     }
     #start-stop {
         width: auto;
@@ -225,19 +199,19 @@ class DashboardPane(Pane):
                     "No horde API key yet",
                     "Set the key → Settings",
                     id="first-run",
-                    message=lambda: PaneOpen("settings"),
+                    message=self._next_step_message,
                 )
                 yield Static(_MISSING, classes="muted", id="uptime")
                 yield Static("", classes="muted", id="worker-reason")
             yield Static("Recent jobs", classes="section-title", id="jobs-title")
             header = Static(
-                _table_line(tuple(name for name, _width, _align in _JOB_COLUMNS)),
+                JOB_HEADER,
                 classes="muted",
                 id="jobs-header",
             )
             header.display = False
             yield header
-            yield Static("No jobs yet — the worker has not been given one.", classes="muted", id="jobs-empty")
+            yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
             with Vertical(id="jobs-list"):
                 pass
             yield Static("Alerts", classes="section-title", id="alerts-title")
@@ -307,7 +281,8 @@ class DashboardPane(Pane):
         session = state.session
         value = _number(session.get("kudos_total") if isinstance(session, dict) else None)
         hint = (
-            f"{_number(session.get('kudos_per_hour'))}/h · {_number(session.get('jobs_submitted'))} jobs"
+            f"{_number(session.get('kudos_per_job'))} kudos/job · {_number(session.get('kudos_per_hour'))} kudos/hr"
+            f" · {_number(session.get('jobs_submitted'))} jobs"
             f" · {_number(session.get('jobs_faulted'))} faults"
         )
         return "Kudos", value, hint
@@ -348,16 +323,49 @@ class DashboardPane(Pane):
 
     def _render_actions(self, state: UiState) -> None:
         """The start/stop gesture, the first-run card in its place, uptime and the worker reason."""
+        self.notify_engine_loading(state)
         unconfigured = state.worker_state == "unconfigured"
-        self.query_one("#start-stop", HotZone).display = not unconfigured
-        self.query_one("#first-run", StatusCard).display = unconfigured
-        self.query_one("#uptime", Static).display = not unconfigured
-        if not unconfigured:
-            self.query_one("#start-stop", HotZone).update("Stop" if state.worker_state in _STOP_STATES else "Start")
+        read_only = bool(getattr(self.app, "read_only", False))
+        engine_down = state.engine_state == "down" and not state.engine_managed
+        next_step = self.query_one("#first-run", StatusCard)
+        needs_next_step = read_only or unconfigured or engine_down
+        next_step.display = needs_next_step
+        start_stop = self.query_one("#start-stop", HotZone)
+        start_stop.display = not needs_next_step
+        start_stop.disabled = read_only
+        if read_only:
+            next_step.title = "Read-only"
+            next_step.value = "Owned by another instance"
+            next_step.hint = "Inspect the Engine →"
+        elif unconfigured:
+            next_step.title = "Missing Horde key"
+            next_step.value = "Add a key to register"
+            next_step.hint = "Open Settings →"
+        elif engine_down:
+            next_step.title = "Engine is down"
+            next_step.value = "Worker cannot serve"
+            next_step.hint = "Check the Engine →"
+        if needs_next_step:
+            self.query_one("#uptime", Static).display = False
+        else:
+            self.query_one("#uptime", Static).display = True
+            start_stop.update("Stop" if state.worker_state in _STOP_STATES else "Start")
             self.query_one("#uptime", Static).update(_uptime_text(state.session))
         reason = self.query_one("#worker-reason", Static)
-        reason.display = bool(state.worker_error)
-        reason.update(escape(state.worker_error))
+        text = state.worker_error if state.worker_state in ("error", "blocked", "unconfigured") else ""
+        reason.display = bool(text)
+        reason.update(escape(text))
+
+    def _next_step_message(self) -> PaneOpen:
+        """Open the one pane that addresses the current first unmet prerequisite."""
+        state = self._state
+        if bool(getattr(self.app, "read_only", False)):
+            return PaneOpen("engine")
+        if state is not None and state.worker_state == "unconfigured":
+            return PaneOpen("settings")
+        if state is not None and state.engine_state == "down":
+            return PaneOpen("engine")
+        return PaneOpen("settings")
 
     def _render_jobs(self, state: UiState) -> None:
         """The newest ten job rows, newest first; a muted line when there are none."""
@@ -415,9 +423,7 @@ class DashboardPane(Pane):
             _number(row.reward),
             row.fault_reason or _MISSING,
         )
-        return tuple(
-            _fit(value, width, align) for value, (_name, width, align) in zip(values, _JOB_COLUMNS, strict=True)
-        )
+        return job_cells(values)
 
     def _render_alerts(self, state: UiState) -> None:
         """Per alert (oldest first): a level pill, the title and body, and a dismiss zone."""

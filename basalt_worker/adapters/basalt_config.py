@@ -244,6 +244,11 @@ def validate(data: Mapping[str, Any], *, config_path: Path | None = None) -> lis
     return issues
 
 
+def validate_for_save(data: Mapping[str, Any]) -> list[ConfigIssue]:
+    """Reject schema violations before writing; weight availability is a runtime concern."""
+    return [ConfigIssue("error", issue.path, issue.message) for issue in validate(data)]
+
+
 def load(path: Path) -> BasaltConfig:
     """Read, hash and validate the config file at ``path``.
 
@@ -359,6 +364,31 @@ def _relative_to_directory(base: Path, candidate: Path) -> str:
         return str(candidate) if candidate.is_absolute() else str(candidate.resolve())
 
 
+def save_destination(
+    path: Path, document: dict[str, Any], source: Path | None, expected_hash: str | None
+) -> BasaltConfig:
+    """Publish a new document exclusively or replace the exact revision the user confirmed."""
+    if source and not _same_location(source.parent, path.parent):
+        document = _rebased(document, source.parent, path.parent)
+    config = BasaltConfig(path, document, expected_hash or "")
+    if expected_hash is not None:
+        save(config)
+    else:
+        content = _to_json(document).encode("utf-8")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            temporary.write_bytes(content)
+            if os.name == "nt":
+                temporary.rename(path)
+            else:
+                os.link(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        config.loaded_hash = hashlib.sha256(content).hexdigest()
+    return config
+
+
 def save(config: BasaltConfig, path: Path | None = None) -> Path:
     """Write ``config`` as Basalt-style JSON and return the file written.
 
@@ -458,9 +488,9 @@ def _check_version(data: Mapping[str, Any], issues: list[ConfigIssue]) -> None:
 
 def _section_object(data: Mapping[str, Any], name: str, issues: list[ConfigIssue]) -> Mapping[str, Any] | None:
     """Return a section that is an object, or ``None`` after warning about a broken one."""
-    value = data.get(name)
-    if value is None:
+    if name not in data:
         return None
+    value = data[name]
     if not isinstance(value, Mapping):
         issues.append(ConfigIssue("warning", name, f'"{name}" is not an object'))
         return None
@@ -547,7 +577,7 @@ def _check_model_option(key: str, value: Any, prefix: str, issues: list[ConfigIs
     """Warn when a documented model option value is outside its documented range."""
     if key == "max-running" and not _is_int_in(value, 1, RUNNING_MAX):
         issues.append(ConfigIssue("warning", f"{prefix}.max-running", f'"max-running" must be an int 1..{RUNNING_MAX}'))
-    elif key == "vision" and value not in _VISION_VALUES and not _is_int(value):
+    elif key == "vision" and not (_is_int(value) or isinstance(value, str) and value in _VISION_VALUES):
         issues.append(ConfigIssue("warning", f"{prefix}.vision", '"vision" must be "off", "dynamic", "cpu" or an int'))
     elif key in ("kv-pool", "grammar", "fit-max-tokens") and not isinstance(value, bool):
         issues.append(ConfigIssue("warning", f"{prefix}.{key}", f'"{key}" must be a bool'))

@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from basalt_worker.config.settings import Settings
 from basalt_worker.core.model_card import CardField, EngineFacts, HordeFacts, ModelCard
 from basalt_worker.engine.card_builder import derive
 from basalt_worker.engine.events import CardEvent
 from basalt_worker.tui.app import BridgeApp, ErrorDialog
-from basalt_worker.tui.messages import PaneOpen
 from basalt_worker.tui.panes.model_card import ModelCardPane
 from basalt_worker.tui.store import Store
 from tests.tui.layout import assert_layout
@@ -62,6 +63,8 @@ class CardApp(BridgeApp):
                     "unknown to the horde: uptime kudos x0.5; suggestions: known-model",
                 ),
                 "max_length": CardField("max_length", 1024, "default"),
+                "max_context_length": CardField("max_context_length", 8192, "engine"),
+                "chat_features": CardField("chat_features", ["seed", "tools"], "engine"),
                 "threads": CardField("threads", 4, "engine"),
                 "prompt_jobs": CardField("prompt_jobs", True, "user"),
                 "chat_jobs": CardField("chat_jobs", True, "engine"),
@@ -73,7 +76,7 @@ class CardApp(BridgeApp):
         super().__init__(supervisor=self.fake, store=store, save_settings=self.saved.append)
 
     async def show_card(self, pilot) -> ModelCardPane:
-        self.post_message(PaneOpen("model_card"))
+        await pilot.press("3")
         await settle(pilot, self)
         pane = self.current_pane_widget
         assert isinstance(pane, ModelCardPane)
@@ -86,6 +89,11 @@ async def test_populated_card_shows_provenance_notes_suggestion_and_exact_previe
         pane = await app.show_card(pilot)
         assert "unknown-long-model-name" in pane.query_one("#card-fields").render().plain
         assert "x0.5" in pane.query_one("#card-fields").render().plain
+        labels = " ".join(widget.render().plain for widget in pane.query(".field-label"))
+        assert "Maximum output tokens (1–16,384)" in labels
+        assert "Current advertised value: 1024 tokens" in pane.query_one("#card-current-max_length").render().plain
+        assert "Context length · read-only" in pane.query_one("#card-fields").render().plain
+        assert not pane.query("#card-input-max_context_length")
         await pilot.pause()
         suggestion = pane.query_one("#card-suggestion-0")
         assert "known-model" in suggestion.render().plain
@@ -148,7 +156,7 @@ async def test_typed_non_preset_override_persists_and_runtime_rebuilds_preview()
         assert app.focused.id == "card-input-max_length"
         assert "waiting for runtime card rebuild" not in pane.query_one("#card-status").render().plain
 
-        draft = pane.query_one("#card-input-threads")
+        draft = pane.query_one("#card-input-tools_max_temperature")
         await focus(pilot, app, draft.id)
         await pilot.press("7")
         app._on_bus_event(
@@ -160,13 +168,14 @@ async def test_typed_non_preset_override_persists_and_runtime_rebuilds_preview()
             )
         )
         await settle(pilot, app)
-        assert pane.query_one("#card-input-threads").value == "7"
-        assert app.focused.id == "card-input-threads"
+        assert draft.value == "7"
+        assert app.focused.id == draft.id
 
 
-async def test_typed_model_name_list_and_boolean_switch_are_saved() -> None:
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_typed_model_name_list_and_boolean_switch_are_saved(size: tuple[int, int]) -> None:
     app = CardApp()
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with app.run_test(size=size) as pilot:
         pane = await app.show_card(pilot)
         model_name = pane.query_one("#card-input-model_name")
         await focus(pilot, app, model_name.id)
@@ -181,7 +190,25 @@ async def test_typed_model_name_list_and_boolean_switch_are_saved() -> None:
         await pilot.press("enter")
         await settle(pilot, app)
         assert app.settings.card.priority_usernames == ["alice", "bob"]
+        assert priorities.region.height >= 3
+        ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        app.save_screenshot(filename=f"model-card-lower-form-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
 
+        await activate(pilot, app, "card-override-chat_jobs")
+        await settle(pilot, app)
+        assert app.settings.card.chat_jobs is False
+
+
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_saved_chat_preference_is_distinct_from_effective_availability(size: tuple[int, int]) -> None:
+    app = CardApp()
+    app._store.state.settings.card.chat_jobs = True
+    app._store.state.card.fields["chat_jobs"] = CardField("chat_jobs", False, "engine")
+    async with app.run_test(size=size) as pilot:
+        pane = await app.show_card(pilot)
+        rendered = pane.query_one("#card-fields").render().plain
+        assert "Chat jobs · preference On · effective unavailable" in rendered
+        assert "Switch · chat_jobs" not in rendered
         await activate(pilot, app, "card-override-chat_jobs")
         await settle(pilot, app)
         assert app.settings.card.chat_jobs is False
@@ -197,6 +224,12 @@ async def test_image_worker_fields_are_absent_from_model_card_controls_and_displ
             assert not pane.query("#card-override-require_upfront_kudos")
             assert "nsfw" not in pane.query_one("#card-fields").render().plain
             assert not pane.query("#card-input-nsfw")
+            assert not pane.query("#card-input-threads")
+            for row in pane.query(".card-edit-row"):
+                field, apply, auto = (widget.region for widget in row.children)
+                assert field.y == apply.y == auto.y
+                assert abs(apply.width - auto.width) <= 1
+                assert abs(field.width - 4 * apply.width) <= 4
             assert not pane.query("#card-input-require_upfront_kudos")
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             app.save_screenshot(filename=f"no-image-switches-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
@@ -270,3 +303,39 @@ async def test_invalid_override_is_rejected_then_recovered() -> None:
         await settle(pilot, app)
         assert app.settings.card.max_length is None
         assert not isinstance(app.screen, ErrorDialog)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+@pytest.mark.parametrize("tokens", [1, 16384])
+async def test_maximum_output_input_has_real_geometry_and_saves_boundaries(size: tuple[int, int], tokens: int) -> None:
+    app = CardApp()
+    async with app.run_test(size=size) as pilot:
+        pane = await app.show_card(pilot)
+        field = pane.query_one("#card-input-max_length")
+        assert field.region.height >= 3
+        await focus(pilot, app, field.id)
+        await pilot.press(*str(tokens))
+        assert field.value == str(tokens)
+        await pilot.click("#card-apply-max_length")
+        await settle(pilot, app)
+        assert app.settings.card.max_length == tokens
+        assert app.saved[-1].card.max_length == tokens
+
+
+async def test_chat_features_are_named_supported_controls_with_auto_detection() -> None:
+    app = CardApp()
+    async with app.run_test(size=(200, 60)) as pilot:
+        pane = await app.show_card(pilot)
+        seed = pane.query_one("#card-feature-seed")
+        tools = pane.query_one("#card-feature-tools")
+        vision = pane.query_one("#card-feature-vision")
+        assert seed.value and tools.value
+        assert not seed.disabled and not tools.disabled
+        assert vision.disabled
+        await pilot.click("#card-feature-seed")
+        await settle(pilot, app)
+        assert app.settings.card.chat_features == ["tools"]
+        assert not pane.query_one("#card-feature-seed").value
+        await activate(pilot, app, "card-auto-chat_features")
+        await settle(pilot, app)
+        assert app.settings.card.chat_features is None

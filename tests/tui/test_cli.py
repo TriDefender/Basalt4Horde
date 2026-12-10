@@ -101,11 +101,12 @@ async def test_screenshots_writes_every_pane(tmp_path: Path) -> None:
         assert path.read_text(encoding="utf-8").lstrip().startswith("<")
 
 
-async def test_screenshots_writes_one_named_pane(tmp_path: Path) -> None:
-    """With a pane name, exactly that pane's SVG is written."""
-    written = await screenshots(tmp_path, "jobs")
-    assert written == [tmp_path / "jobs.svg"]
-    assert (tmp_path / "jobs.svg").is_file()
+@pytest.mark.parametrize("pane", ["jobs", "engine_config"])
+async def test_screenshots_writes_one_named_pane(tmp_path: Path, pane: str) -> None:
+    """With a pane name, exactly that registered pane's SVG is written."""
+    written = await screenshots(tmp_path, pane)
+    assert written == [tmp_path / f"{pane}.svg"]
+    assert (tmp_path / f"{pane}.svg").is_file()
     assert len(list(tmp_path.iterdir())) == 1
 
 

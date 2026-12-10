@@ -10,6 +10,7 @@ from basalt_worker.config.settings import EngineSettings, Settings
 from basalt_worker.core.model_card import EngineFacts
 from basalt_worker.engine.events import EngineEvent, LogEvent
 from basalt_worker.engine.ports import EngineError
+from basalt_worker.tui.app import ErrorDialog
 from basalt_worker.tui.modals import Confirm
 from basalt_worker.tui.panes import EnginePane
 from basalt_worker.tui.store import Store
@@ -52,11 +53,9 @@ async def test_engine_managed_controls_post_actions_and_status_is_observed(size:
     app = build_app(store=store, supervisor=supervisor)
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
-        await pilot.click("#load-engine")
-        await pilot.pause()
-        assert supervisor.calls[-1] == ("engine_action", {"action": "load", "payload": None})
+        assert not app.query_one("#load-engine", HotZone).display
         assert plain_text(app.query_one("#engine-health")) == "Health: loading (42.5%)"
         assert app.query_one("#launch", HotZone).disabled
         assert '"C:\\Program Files\\Basalt\\basalt.exe"' in plain_text(app.query_one("#engine-restart-command"))
@@ -85,7 +84,7 @@ async def test_attached_engine_model_switch_requires_confirmation(size: tuple[in
     app = build_app(store=store, supervisor=supervisor)
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
@@ -117,18 +116,19 @@ async def test_attached_engine_model_switch_requires_confirmation(size: tuple[in
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
 async def test_engine_busy_refusal_is_shown_and_controls_remain_observed(size: tuple[int, int]) -> None:
     store = Store()
-    store.apply(EngineEvent(state="ready", facts=EngineFacts(reachable=True, is_basalt=True, loaded=True)))
+    store.apply(EngineEvent(state="ready", facts=EngineFacts(reachable=True, is_basalt=True, loaded=False)))
     supervisor = FakeSupervisor()
     supervisor.engine_refusal = EngineError("load", "engine busy (409)")
     app = build_app(store=store, supervisor=supervisor)
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
         await pilot.click(pane.query_one("#load-engine"))
         await settle(pilot, app)
+        assert isinstance(app.screen, ErrorDialog)
         assert app.screen.body_text == "engine busy (409)"
         assert plain_text(pane.query_one("#engine-health")) == "Health: reachable"
         assert_layout(app)
@@ -144,9 +144,9 @@ async def test_engine_control_buttons_are_clickable_when_enabled(size: tuple[int
         ("launch", "down", EngineFacts(), True),
         ("stop-engine", "ready", EngineFacts(reachable=True), True),
         ("apply-restart", "ready", EngineFacts(reachable=True), True),
-        ("load-engine", "ready", EngineFacts(reachable=True), False),
-        ("unload-engine", "ready", EngineFacts(reachable=True), False),
-        ("sleep-engine", "ready", EngineFacts(reachable=True), False),
+        ("load-engine", "ready", EngineFacts(reachable=True, loaded=False), False),
+        ("unload-engine", "ready", EngineFacts(reachable=True, loaded=True), False),
+        ("sleep-engine", "ready", EngineFacts(reachable=True, loaded=True), False),
         ("wake-engine", "asleep", EngineFacts(reachable=True, asleep=True), False),
     ):
         store = Store(Settings(engine=EngineSettings(mode="managed" if managed else "attached")))
@@ -155,7 +155,7 @@ async def test_engine_control_buttons_are_clickable_when_enabled(size: tuple[int
         app = build_app(store=store, supervisor=supervisor)
         async with app.run_test(size=size) as pilot:
             await settle(pilot, app)
-            await pilot.press("5")
+            await pilot.press("4")
             await pilot.pause()
             pane = app.current_pane_widget
             assert isinstance(pane, EnginePane)
@@ -190,7 +190,7 @@ async def test_managed_restart_confirmation_runs_only_after_enter(size: tuple[in
     app = build_app(store=store, supervisor=supervisor)
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
@@ -219,7 +219,7 @@ async def test_engine_controls_scroll_and_activate_from_keyboard(size: tuple[int
     app = build_app(store=store, supervisor=supervisor)
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
@@ -246,7 +246,7 @@ async def test_engine_down_error_and_log_are_honest(tmp_path: Path, size: tuple[
     app = build_app(store=store, supervisor=FakeSupervisor())
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         assert plain_text(app.query_one("#engine-state", Pill)) == "error"
         assert plain_text(app.query_one("#engine-health")) == "Health: down"
@@ -261,7 +261,8 @@ async def test_engine_down_error_and_log_are_honest(tmp_path: Path, size: tuple[
             "#switch-model",
             "#apply-restart",
         ):
-            assert app.query_one(selector, HotZone).disabled
+            assert not app.query_one(selector, HotZone).display
+        assert app.query_one("#refresh-engine", HotZone).display
         assert_layout(app)
         app.save_screenshot(filename="engine.svg", path=str(tmp_path))
         assert (tmp_path / "engine.svg").is_file()
@@ -274,7 +275,7 @@ async def test_engine_refresh_button_posts_refresh(size: tuple[int, int]) -> Non
     app = build_app(store=store, supervisor=FakeSupervisor())
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         pane = app.current_pane_widget
         assert isinstance(pane, EnginePane)
@@ -293,7 +294,7 @@ async def test_engine_error_marks_retained_facts_as_potentially_stale(size: tupl
     app = build_app(store=store, supervisor=FakeSupervisor())
     async with app.run_test(size=size) as pilot:
         await settle(pilot, app)
-        await pilot.press("5")
+        await pilot.press("4")
         await pilot.pause()
         assert plain_text(app.query_one("#engine-health")) == "Health: down (last facts may be stale)"
         assert "alpha" in plain_text(app.query_one("#engine-models"))

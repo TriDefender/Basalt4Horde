@@ -374,19 +374,26 @@ async def test_logs_rewraps_when_the_pane_gets_narrower() -> None:
 # --------------------------------------------------------------------------- #
 
 
-async def test_help_keys_table_lists_the_pane_keys_in_order() -> None:
-    """1–9 and 0 map to the pane titles in PANE_NAMES order; a registry name never shows."""
+async def test_help_navigation_lists_primary_destinations_and_nested_routes() -> None:
+    """Help distinguishes the six number-key destinations from nested screens."""
     app = PaneApp("help")
     async with app.run_test(size=(200, 60)):
         keys = plain(app.pane.query_one("#keys", Static))
-        digits = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-        for key, name in zip(digits, PANE_NAMES, strict=True):
-            assert f"{key}  open the {pane_class(name).TITLE} pane" in keys
-        assert "engine_config" not in keys and "model_card" not in keys  # titles, not names
+        for key, title in (
+            ("1", "Dashboard"),
+            ("2", "Jobs"),
+            ("3", "Models"),
+            ("4", "Engine"),
+            ("5", "Settings"),
+            ("6", "Logs"),
+        ):
+            assert f"{key}  {title}" in keys
+        assert "Dashboard links  Horde and worker" in keys
+        assert "Engine link  Config and weights" in keys
         for row in (
             "s  start/stop the worker",
             "r  refresh",
-            "?  this help",
+            "?  help",
             "q  quit (asks first)",
             "tab / shift+tab  move the focus",
             "enter / space  activate",
@@ -448,16 +455,18 @@ async def test_help_identity_line_shows_version_and_bridge_agent() -> None:
 
 
 async def test_one_screenshot_per_pane_is_written() -> None:
-    """Every pane is captured with a populated UiState into tests/artifacts/panes-shell/<name>.svg."""
+    """Every pane is captured with a populated state at the minimum and wide terminal sizes."""
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    for name in PANE_NAMES:
-        app = PaneApp(name)
-        async with app.run_test(size=(80, 24)) as pilot:
-            app.pane.render_state(populated_store().state)
-            await pilot.pause()
-            written = app.save_screenshot(filename=f"{name}.svg", path=str(ARTIFACTS_DIR))
-            assert Path(written).is_file()
-            assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
+    for size in ((80, 24), (200, 60)):
+        suffix = "" if size == (80, 24) else "-200x60"
+        for name in PANE_NAMES:
+            app = PaneApp(name)
+            async with app.run_test(size=size) as pilot:
+                app.pane.render_state(populated_store().state)
+                await pilot.pause()
+                written = app.save_screenshot(filename=f"{name}{suffix}.svg", path=str(ARTIFACTS_DIR))
+                assert Path(written).is_file()
+                assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
 
 
 def test_all_ten_screenshots_exist() -> None:

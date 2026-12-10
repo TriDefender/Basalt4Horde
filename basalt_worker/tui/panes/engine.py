@@ -13,6 +13,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.markup import escape
 from textual.widgets import Input, Static
 
+from basalt_worker.core.model_card import EngineFacts
 from basalt_worker.tui.messages import EngineAction, Refresh
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -110,12 +111,39 @@ class EnginePane(Pane):
             "switch-model",
         ):
             control = self.query_one(f"#{action}", HotZone)
+            control.display = self._action_available(action, state.engine_state, state.engine_managed, facts)
             if action == "launch":
                 control.disabled = not state.engine_managed or facts.reachable
             elif action in ("stop-engine", "apply-restart"):
                 control.disabled = not state.engine_managed or not facts.reachable
             else:
                 control.disabled = not facts.reachable
+        self.query_one("#model-choice", Input).display = facts.reachable and not facts.loading
+
+    @staticmethod
+    def _action_available(action: str, engine_state: str, managed: bool, facts: EngineFacts) -> bool:
+        """Show only lifecycle actions that can change the currently observed engine state."""
+        loading = facts.loading
+        reachable = facts.reachable
+        asleep = facts.asleep
+        loaded = facts.loaded
+        if loading or engine_state in ("loading", "starting"):
+            return False
+        match action:
+            case "launch":
+                return managed and not reachable
+            case "stop-engine" | "apply-restart":
+                return managed and reachable
+            case "load-engine":
+                return reachable and not loaded and not asleep
+            case "unload-engine" | "sleep-engine":
+                return reachable and loaded and not asleep
+            case "wake-engine":
+                return reachable and asleep
+            case "switch-model":
+                return reachable
+            case _:
+                return False
 
     def _switch(self) -> EngineAction:
         """Request the entered model alias."""

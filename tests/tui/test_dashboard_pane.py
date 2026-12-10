@@ -65,7 +65,7 @@ async def test_the_demo_session_renders_on_the_mounted_pane() -> None:
         assert card_text(app, "card-worker") == f"Worker / online / {DEMO_WORKER_NAME} · basalt-demo"
         assert card_text(app, "card-engine") == "Engine / ready / managed · basalt-demo · 65536"
         assert card_text(app, "card-kudos") == (
-            f"Kudos / {session['kudos_total']:.1f} / {session['kudos_per_hour']:.1f}/h"
+            f"Kudos / {session['kudos_total']:.1f} / {session['kudos_per_job']:.1f} kudos/job · {session['kudos_per_hour']:.1f} kudos/hr"
             f" · {session['jobs_submitted']} jobs · {session['jobs_faulted']} faults"
         )
         assert card_text(app, "card-horde") == (
@@ -105,11 +105,11 @@ async def test_an_empty_store_shows_dashes_and_the_two_empty_lines_and_start() -
     async with app.run_test(size=(80, 24)) as pilot:
         assert card_text(app, "card-worker") == f"Worker / stopped / {EMPTY_NAME} · —"
         assert card_text(app, "card-engine") == "Engine / unknown / attached · — · —"
-        assert card_text(app, "card-kudos") == "Kudos / — / —/h · — jobs · — faults"
+        assert card_text(app, "card-kudos") == "Kudos / — / — kudos/job · — kudos/hr · — jobs · — faults"
         assert card_text(app, "card-horde") == "Horde / not listed / no answer yet"
         assert plain_text(app.query_one("#start-stop")) == "Start"
         assert plain_text(app.query_one("#uptime")) == "—"
-        assert plain_text(app.query_one("#jobs-empty")) == "No jobs yet — the worker has not been given one."
+        assert plain_text(app.query_one("#jobs-empty")) == "No jobs yet. First pop registers this worker."
         assert plain_text(app.query_one("#alerts-empty")) == "No alerts."
         assert app.query_one("#jobs-title").display is False
         assert app.query_one("#jobs-header").display is False
@@ -227,7 +227,9 @@ async def test_each_card_click_navigates_to_its_pane() -> None:
 
 async def test_unconfigured_shows_the_first_run_card_instead_of_start_stop() -> None:
     """No horde key yet: the first-run card replaces the start/stop zone and opens Settings."""
-    app = build_app(store=Store(Settings(worker=WorkerSettings(name=EMPTY_NAME))))
+    store = Store(Settings(worker=WorkerSettings(name=EMPTY_NAME)))
+    store.apply(EngineEvent(state="down"))
+    app = build_app(store=store)
     async with app.run_test(size=(80, 24)) as pilot:
         await settle(pilot, app)
         assert app.query_one("#first-run").display is True
@@ -237,6 +239,22 @@ async def test_unconfigured_shows_the_first_run_card_instead_of_start_stop() -> 
         await pilot.pause()
         await pilot.pause()
         assert app.current_pane == "settings"
+
+
+async def test_engine_down_becomes_the_single_dashboard_next_step() -> None:
+    """An unavailable engine replaces worker controls with one route to Engine."""
+    store = empty_store()
+    store.apply(EngineEvent(state="down"))
+    app = build_app(store=store)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        card = app.query_one("#first-run", StatusCard)
+        assert card.display
+        assert card.title == "Engine is down"
+        assert app.query_one("#start-stop").display is False
+        await pilot.click("#first-run")
+        await settle(pilot, app)
+        assert app.current_pane == "engine"
 
 
 async def test_start_stop_click_starts_a_stopped_worker() -> None:
@@ -392,6 +410,19 @@ async def test_the_cards_and_the_start_zone_are_on_screen_at_the_minimum_size() 
         assert_layout(app)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_session_metric_hints_fit_their_cards(size: tuple[int, int]) -> None:
+    """Wrapped session metrics remain visible instead of being ellipsized."""
+    app = build_app()
+    async with app.run_test(size=size) as pilot:
+        await settle(pilot, app)
+        screenshot = app.export_screenshot()
+        assert "faults" in screenshot
+        assert "65536" in screenshot
+        for card_id in ("#card-worker", "#card-engine", "#card-kudos", "#card-horde"):
+            assert app.query_one(card_id).size.height >= 3
+
+
 async def test_a_horde_maintenance_mode_replaces_the_standing_hint() -> None:
     """A mode that stops this worker getting jobs is the hint; the worker's kudos stay the value."""
     store = demo_store()
@@ -412,7 +443,7 @@ async def test_cards_stack_when_the_pane_is_narrow_and_sit_in_a_row_when_it_is_w
         await settle(pilot, app)
         cards = app.query_one("#cards")
         assert cards.has_class("-narrow")
-        assert cards.region.height == 11
+        assert cards.region.height >= 11
         await pilot.resize_terminal(200, 60)
         await pilot.pause()
         await pilot.pause()

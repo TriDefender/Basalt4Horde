@@ -18,6 +18,7 @@ which repaints the chrome and hands the new state to the current pane.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from importlib import import_module
@@ -44,7 +45,6 @@ from basalt_worker.engine.events import AlertEvent, Event, LogEvent
 from basalt_worker.engine.ports import EngineError, SupervisorPort, WorkerRefused
 from basalt_worker.tui.levels import engine_pill_level, worker_pill_level
 from basalt_worker.tui.messages import (
-    PANE_NAMES,
     AlertDismiss,
     BridgeMessage,
     CardOverride,
@@ -66,7 +66,7 @@ from basalt_worker.tui.messages import (
 from basalt_worker.tui.modals import Confirm, TextInput
 from basalt_worker.tui.panes import Pane, pane_class
 from basalt_worker.tui.store import Store
-from basalt_worker.tui.widgets import ClickableRow, Pill
+from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 
 __all__ = ["BridgeApp", "ErrorDialog", "bridge_error_text"]
 
@@ -257,6 +257,10 @@ class BridgeApp(App[None]):
         width: 24;
         height: 1fr;
     }
+    #sidebar .active-parent {
+        color: $primary;
+        text-style: bold;
+    }
     #main {
         width: 1fr;
         height: 1fr;
@@ -304,24 +308,37 @@ class BridgeApp(App[None]):
 
     MIN_SIZE = MIN_SIZE
 
-    BINDINGS = [  # sidebar keys in PANE_NAMES order: 1 … 9, then 0 for the tenth
+    BINDINGS = [  # Six primary destinations; secondary panes remain mouse/focus navigable.
         ("1", "show('dashboard')", "Dashboard"),
-        ("2", "show('horde')", "Horde"),
-        ("3", "show('jobs')", "Jobs"),
-        ("4", "show('worker')", "Worker"),
-        ("5", "show('engine')", "Engine"),
-        ("6", "show('engine_config')", "Config"),
-        ("7", "show('model_card')", "Model card"),
-        ("8", "show('settings')", "Settings"),
-        ("9", "show('logs')", "Log"),
-        ("0", "show('help')", "Help"),
+        ("2", "show('jobs')", "Jobs"),
+        ("3", "show('model_card')", "Models"),
+        ("4", "show('engine')", "Engine"),
+        ("5", "show('settings')", "Settings"),
+        ("6", "show('logs')", "Logs"),
         ("s", "toggle_worker", "Start/stop"),
         ("r", "refresh('all')", "Refresh"),
         ("?", "show('help')", "Help"),
-        ("q", "request_quit", "Quit"),
-        ("ctrl+c", "request_quit", "Quit"),
-        ("ctrl+q", "request_quit", "Quit"),
+        ("q", "request_quit", "Quit/exit"),
+        ("ctrl+c", "request_quit", "Quit/exit"),
+        ("ctrl+q", "request_quit", "Quit/exit"),
     ]
+
+    #: Parent destinations for panes that remain available as secondary screens.
+    PANE_PARENT = {
+        "dashboard": "dashboard",
+        "horde": "dashboard",
+        "worker": "dashboard",
+        "jobs": "jobs",
+        "model_card": "model_card",
+        "engine": "engine",
+        "engine_config": "engine",
+        "settings": "settings",
+        "logs": "logs",
+        "help": "help",
+    }
+
+    PRIMARY_PANES = ("dashboard", "jobs", "model_card", "engine", "settings", "logs")
+    SECONDARY_NAV = (("horde", "horde"), ("worker", "worker"), ("engine_config", "engine-config"))
 
     def __init__(
         self,
@@ -370,6 +387,11 @@ class BridgeApp(App[None]):
         return self._supervisor_ref
 
     @property
+    def read_only(self) -> bool:
+        """Whether this runtime is attached without owning the worker instance."""
+        return self._runtime is not None and not self._runtime.owns_instance
+
+    @property
     def current_pane(self) -> str:
         """The name of the pane currently shown in ``#main``."""
         return self._current_pane_name
@@ -400,9 +422,32 @@ class BridgeApp(App[None]):
         yield Header(id="header")
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
-                for name in PANE_NAMES:
-                    cls = pane_class(name)
-                    yield ClickableRow((cls.TITLE,), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
+                for name in self.PRIMARY_PANES:
+                    title = {
+                        "model_card": "Models",
+                        "logs": "Logs",
+                    }.get(name, pane_class(name).TITLE)
+                    yield ClickableRow((title,), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
+                    if name == "dashboard":
+                        for child in ("horde", "worker"):
+                            child_cls = pane_class(child)
+                            child_row = ClickableRow(
+                                (f"  {child_cls.TITLE}",),
+                                id=f"nav-{child}",
+                                message=lambda child=child: PaneOpen(child),
+                            )
+                            child_row.display = self.PANE_PARENT[self._current_pane_name] == self.PANE_PARENT[child]
+                            yield child_row
+                    elif name == "engine":
+                        child_row = ClickableRow(
+                            ("  Config & weights",),
+                            id="nav-engine-config",
+                            message=lambda: PaneOpen("engine_config"),
+                        )
+                        child_row.display = (
+                            self.PANE_PARENT[self._current_pane_name] == self.PANE_PARENT["engine_config"]
+                        )
+                        yield child_row
             with Vertical(id="main"):
                 pass
         yield Footer()
@@ -433,6 +478,10 @@ class BridgeApp(App[None]):
         unsubscribe, self._unsubscribe_bus = self._unsubscribe_bus, None
         if unsubscribe is not None:
             unsubscribe()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Hide the worker-mutation shortcut in a second, read-only instance."""
+        return action != "toggle_worker" or not self.read_only
 
     def on_resize(self, event: events.Resize) -> None:
         """Show the overlay exactly while the terminal is smaller than :data:`MIN_SIZE`.
@@ -472,10 +521,25 @@ class BridgeApp(App[None]):
         self.query_one("#worker-pill", Pill).set(state.worker_state, worker_pill_level(state.worker_state))
         self.query_one("#engine-pill", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
         self.query_one("#kudos", Static).update(_kudos_text(state.session))
-        for name in PANE_NAMES:
-            self.query_one(f"#nav-{name}", ClickableRow).set_selected(name == self._current_pane_name)
+        self._mark_sidebar()
         if self._pane_widget is not None:
             self._pane_widget.render_state(state)
+        if self.read_only:
+            self._disable_read_only_actions()
+
+    def _disable_read_only_actions(self) -> None:
+        """Leave inspection/navigation usable while disabling mutation zones in a second instance."""
+        for button in self.query(Button):
+            button.disabled = True
+        for zone in self.query(HotZone):
+            zone_id = zone.id or ""
+            local_action = (
+                isinstance(zone, ClickableRow)
+                or zone_id.startswith(("nav-", "card-", "dismiss-"))
+                or zone_id in {"first-run", "filter"}
+            )
+            if not local_action:
+                zone.disabled = True
 
     async def _open_pane(self, name: str) -> None:
         """Swap ``#main``'s content for the pane ``name`` and render it with the current state.
@@ -495,11 +559,21 @@ class BridgeApp(App[None]):
         await main.mount(widget)
         widget.render_state(self._store.state)
         self._mark_sidebar()
+        if self.read_only:
+            self._disable_read_only_actions()
 
     def _mark_sidebar(self) -> None:
-        """Carry the ``selected`` highlight on the current pane's sidebar row only."""
-        for name in PANE_NAMES:
+        """Select the current route and retain an active-parent mark for nested routes."""
+        for name in self.PRIMARY_PANES:
             self.query_one(f"#nav-{name}", ClickableRow).set_selected(name == self._current_pane_name)
+            self.query_one(f"#nav-{name}", ClickableRow).remove_class("active-parent")
+        parent = self.PANE_PARENT.get(self._current_pane_name)
+        if parent is not None and parent != self._current_pane_name:
+            self.query_one(f"#nav-{parent}", ClickableRow).add_class("active-parent")
+        for pane, nav_id in self.SECONDARY_NAV:
+            row = self.query_one(f"#nav-{nav_id}", ClickableRow)
+            row.display = self.PANE_PARENT[pane] == self.PANE_PARENT[self._current_pane_name]
+            row.set_selected(pane == self._current_pane_name)
 
     def _update_overlay(self, size: Size | None = None) -> None:
         """Show ``#overlay`` with the minimum and the current size exactly while too small.
@@ -617,6 +691,8 @@ class BridgeApp(App[None]):
         Raises:
             ValueError: No horde factory is configured, or the horde rejected the key.
         """
+        if self.read_only:
+            raise WorkerRefused("another instance owns this worker; credentials cannot be changed here")
         if self._horde_factory is None:
             raise ValueError("no horde client available")
         if self._install_horde_credentials is None:
@@ -682,6 +758,8 @@ class BridgeApp(App[None]):
 
     def action_toggle_worker(self) -> None:
         """Start the worker when it is stopped-ish, stop it otherwise (the ``s`` binding)."""
+        if self.read_only:
+            return
         if self._store.state.worker_state in ("stopped", "maintenance", "error", "blocked"):
             self.post_message(WorkerStart())
         else:
@@ -700,12 +778,17 @@ class BridgeApp(App[None]):
         """The quit flow: one confirm, then the internal ``QuitRequested``."""
         if self._quit_requested:
             return
+        if self.read_only:
+            self.exit()
+            return
         with self._dialog_flow() as claimed:
             if not claimed:
                 return
             drain = self.settings.worker.exit_drain_timeout_s
             if self._store.state.worker_state in ("online", "starting", "draining"):
                 body = f"Running jobs finish first (up to {drain:g} s); the horde is then told the worker is in maintenance."
+            elif self._store.state.worker_state in ("stopped", "unconfigured"):
+                body = "BasaltWorker will close."
             else:
                 body = "The horde is told the worker is in maintenance."
             if not await self.ask("Quit BasaltWorker?", body, confirm_label="Quit", danger=True):
@@ -717,6 +800,9 @@ class BridgeApp(App[None]):
         if self._quit_requested:
             return
         self._quit_requested = True
+        if self.read_only:
+            self.exit()
+            return
         supervisor = self._supervisor_ref
         if supervisor is not None:
             await supervisor.request_exit()
@@ -731,6 +817,8 @@ class BridgeApp(App[None]):
 
     async def worker_start(self, message: WorkerStart) -> None:
         """``WorkerStart``: bring the pop loop up; a refusal becomes the error dialog."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -738,7 +826,7 @@ class BridgeApp(App[None]):
         try:
             await supervisor.start_worker()
         except WorkerRefused as exc:
-            self.show_error("Start refused", f"{exc.reason} Check the Engine pane and the model card.")
+            self.show_error("Start refused", exc.reason)
 
     async def worker_stop(self, message: WorkerStop) -> None:
         """``WorkerStop``: confirm first, then stop (optionally into maintenance).
@@ -747,6 +835,8 @@ class BridgeApp(App[None]):
         waits for an answer; the stop itself runs in the pump
         (``on_stop_requested``), where ``pilot.pause()`` can wait for it.
         """
+        if self.read_only:
+            return
         self._stop_flow(message)
 
     @work(group="stop-worker")
@@ -765,6 +855,8 @@ class BridgeApp(App[None]):
 
     async def on_stop_requested(self, message: StopRequested) -> None:
         """Carry the confirmed stop out on the attached supervisor."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -780,6 +872,8 @@ class BridgeApp(App[None]):
         The asking runs in a worker (see :meth:`worker_stop`); the carry-out runs in
         the pump.
         """
+        if self.read_only:
+            return
         if message.on:
             self._maintenance_flow(message)
         else:
@@ -799,6 +893,8 @@ class BridgeApp(App[None]):
 
     async def on_maintenance_requested(self, message: MaintenanceRequested) -> None:
         """Carry the maintenance change out on the attached supervisor."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -810,6 +906,8 @@ class BridgeApp(App[None]):
 
     async def worker_info_save(self, message: WorkerInfoSave) -> None:
         """``WorkerInfoSave``: edit the horde record; adopt a new name into the settings."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -834,6 +932,8 @@ class BridgeApp(App[None]):
         The asking runs in a worker (see :meth:`worker_stop`); the carry-out runs in
         the pump.
         """
+        if self.read_only:
+            return
         self._delete_flow(message)
 
     @work(group="delete-worker")
@@ -852,6 +952,8 @@ class BridgeApp(App[None]):
 
     async def on_delete_requested(self, message: DeleteRequested) -> None:
         """Carry the confirmed deletion out on the attached supervisor."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -877,6 +979,8 @@ class BridgeApp(App[None]):
 
     async def card_override(self, message: CardOverride) -> None:
         """``CardOverride``: change one card override field, then run the settings-save steps."""
+        if self.read_only:
+            return
         if message.field not in CardOverrideSettings.model_fields:
             self.show_error("Unknown card field", f"'{message.field}' is not an override the model card accepts.")
             return
@@ -891,10 +995,14 @@ class BridgeApp(App[None]):
 
     async def settings_save(self, message: SettingsSave) -> None:
         """``SettingsSave``: apply the message's settings through the shared save steps."""
+        if self.read_only:
+            return
         await self._apply_settings(message.settings)
 
     async def first_run_done(self, message: FirstRunDone) -> None:
         """``FirstRunDone``: identical to :meth:`settings_save`."""
+        if self.read_only:
+            return
         await self._apply_settings(message.settings)
 
     async def engine_action(self, message: EngineAction) -> None:
@@ -903,6 +1011,8 @@ class BridgeApp(App[None]):
         A confirming action asks in a worker (see :meth:`worker_stop`) and runs in the
         pump (``on_engine_action_requested``); the others run in the pump directly.
         """
+        if self.read_only and message.action != "rescan_weights":
+            return
         if message.action == "rescan_weights":
             self._weights = basalt_config.scan_weights(
                 [Path(directory) for directory in self.settings.engine.model_dirs]
@@ -928,6 +1038,8 @@ class BridgeApp(App[None]):
 
     async def on_engine_action_requested(self, message: EngineActionRequested) -> None:
         """Run the action on the attached supervisor; a refusal opens the error dialog."""
+        if self.read_only:
+            return
         supervisor = self._supervisor_ref
         if supervisor is None:
             self._show_not_connected()
@@ -953,16 +1065,20 @@ class BridgeApp(App[None]):
 
     async def engine_config_save(self, message: EngineConfigSave) -> None:
         """``EngineConfigSave``: validate the document, save it safely, and re-target the editor."""
+        if self.read_only:
+            return
+        if message.save_as:
+            self._save_config_destination(message)
+            return
         config = self._open_config
         if config is None:
             self.show_error("No config open", "Open a config file before saving.")
             return
         path = Path(message.path)
-        if not message.save_as and path != config.path:
+        if path != config.path:
             self.show_error("Wrong file", f"The editor is open on {config.path}, not on {path}.")
             return
-        config.data = dict(message.document)
-        issues = basalt_config.validate(message.document, config_path=path)
+        issues = basalt_config.validate_for_save(message.document)
         errors = [issue for issue in issues if issue.level == "error"]
         if errors:
             self._config_issues = issues
@@ -970,7 +1086,8 @@ class BridgeApp(App[None]):
             self.show_error("The config was not saved", listing)
             return
         try:
-            written = basalt_config.save(config, path if message.save_as else None)
+            config.data = dict(message.document)
+            written = basalt_config.save(config)
         except ConfigConflictError as exc:
             self.show_error("Config changed on disk", f"{exc} — Reload, or use Save as.")
             return
@@ -983,6 +1100,48 @@ class BridgeApp(App[None]):
         await self._apply_settings(Settings.model_validate(dump))
         self.add_log("info", f"engine config saved ({written}); restart Basalt to apply it")
 
+    @work(group="config-save")
+    async def _save_config_destination(self, message: EngineConfigSave) -> None:
+        with self._dialog_flow() as claimed:
+            if not claimed or self.read_only:
+                return
+            path = Path(message.path).absolute()
+            if path.suffix.lower() != ".json":
+                self.show_error("Config not saved", "Choose a filename ending in .json.")
+                return
+            issues = basalt_config.validate_for_save(message.document)
+            errors = [f"{issue.path}: {issue.message}" for issue in issues]
+            if errors:
+                self.show_error("Config not saved", "; ".join(errors))
+                return
+            source = self._open_config
+            try:
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                except FileNotFoundError:
+                    digest = None
+                if source and source.path.resolve() == path.resolve() and source.loaded_hash != digest:
+                    self.show_error("Config changed on disk", "Reload it or choose another destination.")
+                    return
+                if digest is not None and not await self.ask(
+                    "Overwrite config?", str(path), confirm_label="Overwrite", danger=True
+                ):
+                    return
+                if self.read_only:
+                    return
+                self._open_config = basalt_config.save_destination(
+                    path, message.document, source.path if source else None, digest
+                )
+            except (ConfigConflictError, OSError, ValueError) as exc:
+                self._show_exception(exc)
+                return
+            self._config_issues = []
+            dump = self.settings.model_dump()
+            dump["engine"]["active_config"] = str(path)
+            await self._apply_settings(Settings.model_validate(dump))
+            self._refresh_ui()
+            self.add_log("info", f"engine config saved ({path}); restart Basalt to apply it")
+
     async def job_select(self, message: JobSelect) -> None:
         """``JobSelect``: select (or clear) the job row in the store."""
         self._store.select_job(message.job_id)
@@ -994,6 +1153,8 @@ class BridgeApp(App[None]):
         The runtime keeps what a job was given only while prompts are shown, and forgets it
         the moment they are not.
         """
+        if self.read_only:
+            return
         show = self._store.toggle_privacy(message.show)
         if self._supervisor_ref is not None:
             await self._supervisor_ref.set_show_prompts(show)
@@ -1023,6 +1184,8 @@ class BridgeApp(App[None]):
             True when the settings were adopted; False when a step was refused (its
             dialog is already on screen) and the previous settings stand.
         """
+        if self.read_only:
+            return False
         supervisor = self._supervisor_ref
         if supervisor is not None:
             try:

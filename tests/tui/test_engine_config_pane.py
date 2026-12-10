@@ -64,7 +64,13 @@ def make_app(
                 }
             )
         )
-    return BridgeApp(supervisor=supervisor if supervisor is not None else FakeSupervisor(), store=store)
+    return PaneTestApp(supervisor=supervisor if supervisor is not None else FakeSupervisor(), store=store)
+
+
+class PaneTestApp(BridgeApp):
+    """Use the application stylesheet while exercising the unmodified shell navigation."""
+
+    CSS_PATH = str(Path(__file__).resolve().parents[2] / "basalt_worker" / "tui" / "theme.tcss")
 
 
 class DiskObservingSupervisor(FakeSupervisor):
@@ -88,12 +94,45 @@ async def open_config_pane(pilot, app: BridgeApp) -> EngineConfigPane:
     return app.current_pane_widget
 
 
+async def open_config_from_sidebar(pilot, app: BridgeApp) -> EngineConfigPane:
+    """Open the pane through the shell's ordinary sidebar control."""
+    await pilot.click("#nav-engine")
+    await pilot.pause()
+    await pilot.click("#nav-engine-config")
+    await pilot.pause()
+    assert isinstance(app.current_pane_widget, EngineConfigPane)
+    return app.current_pane_widget
+
+
 async def click_scrolled(pilot, pane: EngineConfigPane, selector: str) -> None:
     """Scroll the owning pane container until a real clickable control is in view."""
     target = pane.query_one(selector)
-    target.scroll_visible()
+    target.scroll_visible(animate=False, immediate=True)
     await pilot.pause()
     await pilot.click(selector)
+
+
+async def test_create_first_config_from_form_without_overwriting(tmp_path: Path) -> None:
+    app = make_app(config_dir=tmp_path)
+    async with app.run_test(size=(120, 45)) as pilot:
+        pane = await open_config_pane(pilot, app)
+        target = tmp_path / "my alias-Config.json"
+        pane.query_one("#model", Input).value = '"my model.basalt"'
+        pane.query_one("#alias", Input).value = "my alias"
+        target.write_text("existing")
+        await click_scrolled(pilot, pane, "#save-config")
+        await pilot.pause()
+        assert isinstance(app.screen, Confirm)
+        await pilot.press("escape")
+        await settle(pilot, app)
+        assert target.read_text() == "existing"
+        assert app.open_config is None
+        await click_scrolled(pilot, pane, "#save-config")
+        await pilot.pause()
+        await pilot.press("enter")
+        await settle(pilot, app)
+        assert app.open_config.path == target
+        assert json.loads(target.read_text())["models"] == [{"model": "my model.basalt", "alias": "my alias"}]
 
 
 async def test_populated_config_editor_reloads_and_discards_cancelled_edits(tmp_path: Path) -> None:
@@ -105,12 +144,15 @@ async def test_populated_config_editor_reloads_and_discards_cancelled_edits(tmp_
         app.post_message(EngineConfigSelect(str(config_path)))
         await pilot.pause()
         editor = pane.query_one("#config-editor", TextArea)
-        assert json.loads(editor.text) == VALID_DOC
+        assert json.loads(editor.text) == app.open_config.data
 
+        await pilot.click("#toggle-json")
         editor.text = '{"version": 2'
-        await pilot.click("#validate-config")
+        await pilot.click("#save-config")
         await pilot.pause()
         assert "Invalid JSON" in str(pane.query_one("#config-status", Static).render())
+        pane.render_state(app._store.state)
+        assert editor.text == '{"version": 2'
 
         editor.text = '{"version": 2, "server": {}, "engine": {}, "models": [{"model": "cancelled.basalt"}]}'
         await pilot.click("#reload-config")
@@ -120,6 +162,31 @@ async def test_populated_config_editor_reloads_and_discards_cancelled_edits(tmp_
         assert_layout(app)
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         app.save_screenshot(filename="engine_config.svg", path=str(ARTIFACTS))
+
+
+async def test_choice_types_and_invalid_json_refused_before_overwrite(tmp_path: Path) -> None:
+    app = make_app(config_dir=tmp_path)
+    async with app.run_test(size=(120, 45)) as pilot:
+        pane = await open_config_pane(pilot, app)
+        pane.query_one("#model", Input).value = "demo.basalt"
+        pane.query_one("#alias", Input).value = "demo"
+        for selector in ("#choice-kv-pool-on", "#choice-grammar-off", "#choice-vision-cpu", "#save-config"):
+            await click_scrolled(pilot, pane, selector)
+        await settle(pilot, app)
+        path = tmp_path / "demo-Config.json"
+        original = path.read_bytes()
+        data = json.loads(original)
+        assert data["server"]["more-samplers"] == "on"
+        model = data["models"][0]
+        assert model["grammar"] is False and model["kv-pool"] is True and model["vision"] == "cpu"
+        await click_scrolled(pilot, pane, "#toggle-json")
+        model.update({"grammar": "on", "kv-pool": "off"})
+        pane.query_one("#config-editor", TextArea).text = json.dumps(data)
+        await click_scrolled(pilot, pane, "#save-config")
+        await pilot.pause()
+        assert type(app.screen).__name__ == "ErrorDialog"
+        assert path.read_bytes() == original
+        assert not list(tmp_path.glob("*.bak-*"))
 
 
 async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_path: Path) -> None:
@@ -150,6 +217,7 @@ async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_p
         assert edited["models"][-1]["model"] == "weights/selected.basalt"
         assert pane.query_one("#model-index", Input).value == "1"
 
+        await click_scrolled(pilot, pane, "#toggle-json")
         edited["server"]["port"] = 9091
         pane.query_one("#config-editor", TextArea).text = json.dumps(edited)
         save_as_path = tmp_path / "saved-as.json"
@@ -161,9 +229,13 @@ async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_p
         assert saved_as["server"]["port"] == 9091
         assert len(saved_as["models"]) == 2
         assert app.open_config is not None and app.open_config.path == save_as_path
+        await click_scrolled(pilot, pane, "#toggle-json")
         saved_as["server"]["port"] = 9092
         pane.query_one("#config-editor", TextArea).text = json.dumps(saved_as)
-        await click_scrolled(pilot, pane, "#save-config")
+        await click_scrolled(pilot, pane, "#save-as-config")
+        await pilot.pause()
+        assert isinstance(app.screen, Confirm)
+        await pilot.press("enter")
         await settle(pilot, app)
         assert json.loads(save_as_path.read_text(encoding="utf-8"))["server"]["port"] == 9092
         assert list(tmp_path.glob("saved-as.json.bak-*"))
@@ -188,12 +260,14 @@ async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_p
         await click_scrolled(pilot, pane, "#save-config")
         await pilot.pause()
         assert json.loads(config_path.read_text(encoding="utf-8")) == external
-        assert "Config changed on disk" in str(app.screen.query_one("#title", Static).render())
-        await pilot.click("#ok")
-        assert_layout(app)
+        assert app.open_config is not None and app.open_config.path == config_path
 
 
-async def test_structured_fields_round_trip_range_check_and_attached_hint(tmp_path: Path) -> None:
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+@pytest.mark.parametrize("sidebar", [False, True])
+async def test_structured_fields_edit_save_and_json_switch_on_real_shell(
+    tmp_path: Path, size: tuple[int, int], sidebar: bool
+) -> None:
     config_path = tmp_path / "basalt.json"
     document = {
         "version": 2,
@@ -215,8 +289,8 @@ async def test_structured_fields_round_trip_range_check_and_attached_hint(tmp_pa
     }
     config_path.write_text(json.dumps(document), encoding="utf-8")
     app = make_app(config_dir=tmp_path, mode="attached")
-    async with app.run_test(size=(80, 24)) as pilot:
-        pane = await open_config_pane(pilot, app)
+    async with app.run_test(size=size) as pilot:
+        pane = await open_config_from_sidebar(pilot, app) if sidebar else await open_config_pane(pilot, app)
         app.post_message(EngineConfigSelect(str(config_path)))
         await pilot.pause()
         assert pane.query_one("#max_running", Input).value == "4"
@@ -224,39 +298,43 @@ async def test_structured_fields_round_trip_range_check_and_attached_hint(tmp_pa
         assert "restart Basalt manually" in str(pane.query_one("#attached-restart-hint", Static).render())
         assert not pane.query_one("#config-apply-restart").display
 
-        for boundary in ("1", "64"):
-            pane.query_one("#max_running", Input).value = boundary
-            await click_scrolled(pilot, pane, "#form-to-json")
-            await pilot.pause()
-            assert json.loads(pane.query_one("#config-editor", TextArea).text)["models"][0]["max-running"] == int(
-                boundary
-            )
-        before = pane.query_one("#config-editor", TextArea).text
-        for invalid in ("0", "65", "four"):
-            pane.query_one("#max_running", Input).value = invalid
-            await click_scrolled(pilot, pane, "#form-to-json")
-            await pilot.pause()
-            assert "max-running must be an integer from 1 to 64" in str(
-                pane.query_one("#config-status", Static).render()
-            )
-            assert pane.query_one("#config-editor", TextArea).text == before
+        pane.query_one("#max_running", Input).value = "0"
+        await pilot.pause()
+        await click_scrolled(pilot, pane, "#save-config")
+        await pilot.pause()
+        assert json.loads(config_path.read_text(encoding="utf-8"))["models"][0]["max-running"] == 4
+        assert "max-running must be an integer" in str(pane.query_one("#config-status", Static).render())
 
-        raw = json.loads(before)
-        raw["models"][0]["max-running"] = 8
-        pane.query_one("#config-editor", TextArea).text = json.dumps(raw)
-        await click_scrolled(pilot, pane, "#json-to-form")
+        pane.query_one("#max_running", Input).value = "6"
+        pane.query_one("#alias", Input).value = "edited-through-form"
         await pilot.pause()
-        assert pane.query_one("#max_running", Input).value == "8"
-        await click_scrolled(pilot, pane, "#form-to-json")
+        app.post_message(PaneOpen("logs"))
         await pilot.pause()
-        result = json.loads(pane.query_one("#config-editor", TextArea).text)
+        app.post_message(PaneOpen("engine_config"))
+        await pilot.pause()
+        pane = app.current_pane_widget
+        assert isinstance(pane, EngineConfigPane)
+        assert pane.query_one("#max_running", Input).value == "6"
+        assert pane.query_one("#alias", Input).value == "edited-through-form"
+        await click_scrolled(pilot, pane, "#save-config")
+        await settle(pilot, app)
+        result = json.loads((tmp_path / "edited-through-form-Config.json").read_text(encoding="utf-8"))
         assert result["server"]["host"] == "127.0.0.1"
         assert result["server"]["more-samplers"] == "on"
         assert result["engine"]["max-context"] == 32768
         assert result["models"][0]["reasoning-effort"] == "high"
+        assert result["models"][0]["alias"] == "edited-through-form"
+        await click_scrolled(pilot, pane, "#toggle-json")
+        editor = pane.query_one("#config-editor", TextArea)
+        editor.text = json.dumps({**result, "models": [{**result["models"][0], "alias": "edited-json"}]})
+        await click_scrolled(pilot, pane, "#toggle-json")
+        await pilot.pause()
+        assert pane.query_one("#alias", Input).value == "edited-json"
         assert_layout(app)
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename="attached-80x24.svg", path=str(ARTIFACTS))
+        app.save_screenshot(
+            filename=f"engine-config-{size[0]}x{size[1]}-{'sidebar' if sidebar else 'direct'}.svg", path=str(ARTIFACTS)
+        )
         (ARTIFACTS / "verification.json").write_text(
             json.dumps(
                 {

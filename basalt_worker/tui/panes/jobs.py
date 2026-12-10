@@ -26,6 +26,7 @@ from textual.markup import escape
 from textual.widgets import Static
 
 from basalt_worker.engine.jobs_types import Outcome
+from basalt_worker.tui.job_table import JOB_HEADER, job_cells
 from basalt_worker.tui.messages import JobSelect, PrivacyToggle
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -41,9 +42,6 @@ _FAULTED_STATES = frozenset({"faulted", "cancelled", "abandoned"})
 
 #: Characters a DOM id cannot hold (anything outside Textual's id alphabet).
 _UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
-
-#: The header line of the table; cells below appear in the same order.
-_TABLE_HEADER = "state  kind  model  duration  reward  fault"
 
 #: The detail lines, in the order they are shown; each holds one fact of the selected job.
 _DETAIL_IDS: tuple[str, ...] = (
@@ -63,7 +61,7 @@ _DETAIL_IDS: tuple[str, ...] = (
 )
 
 #: What ``#job-text`` says when the runtime kept nothing for the selected job.
-_NOTHING_KEPT = "Nothing is kept for this job: it ran while prompt text was hidden."
+_NOTHING_KEPT = "No prompt text was kept for this job."
 
 
 def _fmt_duration(row: JobRow) -> str:
@@ -224,8 +222,8 @@ class JobsPane(Pane):
             yield HotZone("Prompt text: off", id="privacy", message=lambda: PrivacyToggle(None))
             yield Static("0 jobs · 0 running", classes="muted", id="job-count")
         with VerticalScroll(classes="grow", id="jobs-scroll"):
-            yield Static(_TABLE_HEADER, classes="muted", id="jobs-header")
-            yield Static("No jobs yet — the worker has not been given one.", classes="muted", id="jobs-empty")
+            yield Static(JOB_HEADER, classes="muted", id="jobs-header")
+            yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
             yield Static("Job detail", classes="section-title", id="job-detail-title")
             for line_id in _DETAIL_IDS:
                 yield Static("—", classes="detail-line muted", id=line_id)
@@ -305,15 +303,17 @@ class JobsPane(Pane):
         )
 
     @staticmethod
-    def _cells(row: JobRow) -> tuple[str, str, str, str, str, str]:
+    def _cells(row: JobRow) -> tuple[str, ...]:
         """The row's cells: state · kind · model · duration · reward · fault reason."""
-        return (
-            row.state,
-            row.kind or "—",
-            row.model or "—",
-            _fmt_duration(row),
-            _fmt_reward(row),
-            row.fault_reason or "—",
+        return job_cells(
+            (
+                row.state,
+                row.kind or "—",
+                row.model or "—",
+                _fmt_duration(row),
+                _fmt_reward(row),
+                row.fault_reason or "—",
+            )
         )
 
     def _dom_id(self, job_id: str) -> str:
@@ -330,7 +330,7 @@ class JobsPane(Pane):
     def _empty_text(self) -> str:
         """What ``#jobs-empty`` says: nothing ever, or nothing under the chosen filter."""
         if self._filter == "all":
-            return "No jobs yet — the worker has not been given one."
+            return "No jobs yet. First pop registers this worker."
         return f"No {self._filter} jobs."
 
     # --- detail ---------------------------------------------------------------------

@@ -192,7 +192,7 @@ class WorkerPane(Pane):
                 yield HotZone("Maintenance on", id="maintenance-on", message=self._maintenance_on_message)
                 yield HotZone("Maintenance off", id="maintenance-off", message=lambda: WorkerMaintenance(on=False))
             yield Input(
-                placeholder="maintenance message (the setting's message when left empty)",
+                placeholder="Blank uses default message",
                 id="maintenance-message",
             )
             yield Static("On the horde", classes="section-title", id="record-title")
@@ -200,12 +200,12 @@ class WorkerPane(Pane):
             with Vertical(id="record-fields"):
                 for widget_id, _key, _label in _RECORD_FIELDS:
                     yield Static("", id=widget_id, classes="record-line")
-            yield Static("Edit info", classes="section-title", id="info-title")
+            yield Static("Edit this worker’s Horde record", classes="section-title", id="info-title")
             with Horizontal(classes="row", id="info-row"):
                 yield Static("info", classes="muted field-label", id="info-label")
                 yield Input(id="info")
             with Horizontal(classes="row", id="name-row"):
-                yield Static("name", classes="muted field-label", id="name-label")
+                yield Static("Rename on Horde", classes="muted field-label", id="name-label")
                 yield Input(max_length=100, id="name")  # the horde allows 5..100 characters
             with Horizontal(classes="row", id="team-row"):
                 yield Static("team", classes="muted field-label", id="team-label")
@@ -255,6 +255,7 @@ class WorkerPane(Pane):
 
     def render_state(self, state: UiState) -> None:
         """Bring every line up to date with ``state``; cheap and idempotent."""
+        self.notify_engine_loading(state)
         self._state = state
         worker_state = state.worker_state
         self.query_one("#state", Pill).set(worker_state, worker_pill_level(worker_state))
@@ -369,7 +370,7 @@ class WorkerPane(Pane):
 
     def _reason_text(self, state: UiState) -> str:
         """Why the worker is in its state, or ``popping as <name>`` while online, or nothing."""
-        if state.worker_error:
+        if state.worker_error and state.worker_state in ("error", "blocked", "unconfigured"):
             return state.worker_error
         if state.worker_state == "online":
             return f"popping as {self._worker_name() or '—'}"
@@ -439,24 +440,38 @@ class WorkerPane(Pane):
         """Enable and disable the zones by the worker's state."""
         worker_state = state.worker_state
         unconfigured = worker_state == "unconfigured"
-        self.query_one("#start", HotZone).disabled = worker_state in ("online", "starting", "draining", "unconfigured")
-        self.query_one("#stop", HotZone).disabled = worker_state in (
-            "stopped",
+        read_only = bool(getattr(self.app, "read_only", False))
+        self.query_one("#start", HotZone).disabled = read_only or worker_state in (
+            "online",
+            "starting",
+            "draining",
+            "unconfigured",
+        )
+        self.query_one("#stop", HotZone).disabled = (
+            worker_state
+            in (
+                "stopped",
+                "unconfigured",
+                "maintenance",
+                "error",
+                "blocked",
+            )
+            or read_only
+        )
+        self.query_one("#maintenance-on", HotZone).disabled = read_only or worker_state in (
             "unconfigured",
             "maintenance",
-            "error",
-            "blocked",
         )
-        self.query_one("#maintenance-on", HotZone).disabled = worker_state in ("unconfigured", "maintenance")
-        self.query_one("#maintenance-off", HotZone).disabled = worker_state != "maintenance"
-        self.query_one("#maintenance-message", Input).disabled = unconfigured
-        self.query_one("#delete", HotZone).disabled = unconfigured
+        self.query_one("#maintenance-off", HotZone).disabled = read_only or worker_state != "maintenance"
+        self.query_one("#maintenance-message", Input).disabled = read_only or unconfigured
+        self.query_one("#delete", HotZone).disabled = read_only or unconfigured
+        self.query_one("#save-info", HotZone).disabled = read_only
         self._update_save_disabled(state)
 
     def _update_save_disabled(self, state: UiState) -> None:
         """The save zone sleeps while unconfigured and while nothing would change."""
         zone = self.query_one("#save-info", HotZone)
-        if state.worker_state == "unconfigured":
+        if state.worker_state == "unconfigured" or bool(getattr(self.app, "read_only", False)):
             zone.disabled = True
             return
         zone.disabled = all(value is None for value in self._info_args())

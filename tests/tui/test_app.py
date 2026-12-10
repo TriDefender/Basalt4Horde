@@ -301,30 +301,110 @@ async def test_the_interface_opens_on_settings_on_a_first_run_and_on_the_dashboa
         assert_layout(first)
 
 
-async def test_clicking_every_sidebar_row_switches_the_pane_and_selects_it() -> None:
-    """Each nav row opens its pane; the selected highlight follows exactly one row."""
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_clicking_primary_and_secondary_navigation_rows_switches_panes(size: tuple[int, int]) -> None:
+    """Primary and nested rows open their pane; secondary routes retain the parent highlight."""
     app = build_app()
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=size) as pilot:
         assert app.current_pane == "dashboard"
+        assert_layout(app)
         assert plain_text(app.query_one("#nav-dashboard")) == "Dashboard"  # clickable: no key index beside the name
-        for name in PANE_NAMES:
-            await pilot.click(f"#nav-{name}")
+        primary_rows = {
+            "nav-dashboard",
+            "nav-jobs",
+            "nav-model_card",
+            "nav-engine",
+            "nav-settings",
+            "nav-logs",
+        }
+        assert plain_text(app.query_one("#nav-logs")) == "Logs"
+        visible_nav = {
+            row.id
+            for row in app.query(ClickableRow)
+            if row.id is not None and row.id.startswith("nav-") and row.display
+        }
+        assert visible_nav == primary_rows | {"nav-horde", "nav-worker"}
+        routes = (
+            ("dashboard", "dashboard"),
+            ("horde", "horde"),
+            ("worker", "worker"),
+            ("jobs", "jobs"),
+            ("model_card", "model_card"),
+            ("engine", "engine"),
+            ("engine-config", "engine_config"),
+            ("settings", "settings"),
+            ("logs", "logs"),
+        )
+        for nav, name in routes:
+            await pilot.click(f"#nav-{nav}")
             await pilot.pause()
             await pilot.pause()
             assert app.current_pane == name
             selected = [row for row in app.query(ClickableRow) if row.has_class("selected")]
-            assert [row.id for row in selected] == [f"nav-{name}"]
+            expected = "nav-engine-config" if name == "engine_config" else f"nav-{name}"
+            assert [row.id for row in selected] == [expected]
+            visible_nav = {
+                row.id
+                for row in app.query(ClickableRow)
+                if row.id is not None and row.id.startswith("nav-") and row.display
+            }
+            contextual = (
+                {"nav-horde", "nav-worker"}
+                if name in {"dashboard", "horde", "worker"}
+                else {"nav-engine-config"}
+                if name in {"engine", "engine_config"}
+                else set()
+            )
+            assert visible_nav == primary_rows | contextual
+            if name in {"horde", "worker", "engine_config"}:
+                parent = "dashboard" if name != "engine_config" else "engine"
+                assert app.query_one(f"#nav-{parent}", ClickableRow).has_class("active-parent")
+                assert app.query_one("#nav-engine-config", ClickableRow).display is (parent == "engine")
 
 
-async def test_digit_keys_switch_panes_in_order() -> None:
-    """Keys 1…9 and 0 open the panes in PANE_NAMES order."""
+async def test_number_keys_switch_the_six_primary_destinations() -> None:
+    """Keys 1–6 jump to the six primary destinations; Help stays on question mark."""
     app = build_app()
     async with app.run_test(size=(80, 24)) as pilot:
-        for name, key in zip(PANE_NAMES, ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), strict=True):
+        primary = ("dashboard", "jobs", "model_card", "engine", "settings", "logs")
+        for name, key in zip(primary, ("1", "2", "3", "4", "5", "6"), strict=True):
             await pilot.press(key)
             await pilot.pause()
             await pilot.pause()
             assert app.current_pane == name
+        await pilot.press("?")
+        await pilot.pause()
+        assert app.current_pane == "help"
+        visible_nav = {
+            row.id
+            for row in app.query(ClickableRow)
+            if row.id is not None and row.id.startswith("nav-") and row.display
+        }
+        assert visible_nav == {
+            "nav-dashboard",
+            "nav-jobs",
+            "nav-model_card",
+            "nav-engine",
+            "nav-settings",
+            "nav-logs",
+        }
+
+
+async def test_dashboard_shell_screenshots_cover_supported_sizes() -> None:
+    """Capture the real shell's contextual Dashboard navigation at 80×24 and 200×60."""
+    navigation_artifacts = ARTIFACTS_DIR / "navigation"
+    navigation_artifacts.mkdir(parents=True, exist_ok=True)
+    for size in ((80, 24), (200, 60)):
+        app = BridgeApp(store=demo_store())
+        async with app.run_test(size=size):
+            assert_layout(app)
+            width, height = size
+            written = app.save_screenshot(
+                filename=f"dashboard-{width}x{height}.svg",
+                path=str(navigation_artifacts),
+            )
+            assert Path(written).is_file()
+            assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
 
 
 async def test_footer_shows_the_shell_bindings() -> None:
@@ -372,6 +452,64 @@ async def test_s_starts_the_worker_when_stopped() -> None:
         assert fake.named("stop_worker") == []
 
 
+async def test_readonly_second_session_blocks_actions_and_exit_leaves_owner_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second shell hides start/stop, blocks remote edits, and exits without stopping its owner."""
+
+    async def keep_runtime_open(runtime: Any) -> None:
+        await asyncio.Future()
+
+    monkeypatch.setattr("basalt_worker.runtime.run_runtime", keep_runtime_open)
+    fake = FakeSupervisor()
+    saved: list[Settings] = []
+    store = Store(demo_settings())
+    store.apply(WorkerEvent(state="stopped"))
+    runtime = type("ReadOnlyRuntime", (), {"owns_instance": False})()
+    app = BridgeApp(supervisor=fake, store=store, runtime=runtime, save_settings=saved.append)
+    async with app.run_test(size=(80, 24)) as pilot:
+        assert app.read_only
+        assert "s" not in app.screen.active_bindings
+        assert app.query_one("#first-run").display
+        assert "another instance" in plain_text(app.query_one("#first-run")).lower()
+        app.query_one("#first-run").scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#first-run")
+        await settle(pilot, app)
+        assert app.current_pane == "engine"
+        app.post_message(PaneOpen("worker"))
+        await settle(pilot, app)
+        for selector in ("#start", "#stop", "#maintenance-on", "#maintenance-off", "#save-info", "#delete"):
+            assert app.query_one(selector).disabled
+        app.query_one("#delete").scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#delete")
+        await pilot.press("s")
+        await settle(pilot, app)
+        app.post_message(WorkerStart())
+        app.post_message(WorkerStop())
+        app.post_message(WorkerInfoSave(name="not-owner"))
+        app.post_message(WorkerDelete(confirm_name=DEMO_WORKER_NAME))
+        app.post_message(WorkerMaintenance(on=True))
+        app.post_message(SettingsSave(demo_settings()))
+        app.post_message(EngineAction("sleep"))
+        await settle(pilot, app)
+        assert fake.named("start_worker") == []
+        assert fake.named("stop_worker") == []
+        assert fake.named("update_worker_info") == []
+        assert fake.named("delete_worker") == []
+        assert fake.named("set_maintenance") == []
+        assert fake.named("engine_action") == []
+        assert saved == []
+        app.post_message(PaneOpen("settings"))
+        await settle(pilot, app)
+        assert app.query_one("#save-settings").disabled
+        assert app.query_one("#save-basalt-key").disabled
+        await pilot.press("q")
+        await settle(pilot, app)
+        assert fake.named("request_exit") == []
+
+
 async def test_s_asks_before_stopping_when_online_and_escape_cancels() -> None:
     """With the worker online, ``s`` asks first; escape cancels, confirming stops."""
     fake = FakeSupervisor()
@@ -397,18 +535,34 @@ async def test_s_asks_before_stopping_when_online_and_escape_cancels() -> None:
 async def test_quit_keys_ask_first_and_request_exit_exactly_once(key: str) -> None:
     """Every quit key asks; confirming awaits request_exit once; a second ask is refused."""
     fake = FakeSupervisor()
-    app = build_app(supervisor=fake)
+    store = Store(demo_settings())
+    store.apply(WorkerEvent(state="online"))
+    app = build_app(supervisor=fake, store=store)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.press(key)
         await pilot.pause()
         assert isinstance(app.screen, Confirm)
+        assert "Running jobs finish first" in app.screen.body_text
         await pilot.press("enter")
         await settle(pilot, app)
         assert fake.named("request_exit") == [{}]
         await pilot.press(key)
         await pilot.pause()
-        assert not isinstance(app.screen, Confirm)  # asked once only
+        assert not isinstance(app.screen, Confirm)
         assert fake.named("request_exit") == [{}]
+
+
+async def test_quitting_a_stopped_worker_does_not_warn_about_maintenance() -> None:
+    """A stopped worker's quit confirmation does not claim that the horde will be notified."""
+    store = Store(demo_settings())
+    store.apply(WorkerEvent(state="stopped"))
+    fake = FakeSupervisor()
+    app = build_app(supervisor=fake, store=store)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("q")
+        await pilot.pause()
+        assert isinstance(app.screen, Confirm)
+        assert app.screen.body_text == "BasaltWorker will close."
 
 
 async def test_maintenance_on_asks_and_off_applies_directly() -> None:
@@ -486,7 +640,7 @@ async def test_worker_refused_on_start_opens_the_dialog_and_the_app_survives() -
         assert isinstance(screen, ErrorDialog)
         assert screen.title_text == "Start refused"
         assert "no horde key" in screen.body_text
-        assert "Check the Engine pane and the model card." in screen.body_text
+        assert screen.body_text == "no horde key"
         await pilot.click("#ok")
         await pilot.pause()
         assert not isinstance(app.screen, ErrorDialog)
@@ -686,7 +840,7 @@ async def test_card_override_refuses_an_unknown_field_and_a_bad_value() -> None:
         assert isinstance(app.screen, ErrorDialog)
         await pilot.click("#ok")
         await pilot.pause()
-        app.post_message(CardOverride("max_length", 2))  # below ge=16
+        app.post_message(CardOverride("max_length", 0))  # below the one-token minimum
         await pilot.pause()
         assert isinstance(app.screen, ErrorDialog)
         await pilot.click("#ok")

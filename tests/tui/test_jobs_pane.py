@@ -196,7 +196,7 @@ async def test_an_empty_store_shows_the_three_empty_facts() -> None:
     app, _fake = build_app(store=Store(demo_settings()))
     async with app.run_test(size=(80, 24)) as pilot:
         pane = await open_jobs(pilot, app)
-        assert plain_text(pane.query_one("#jobs-empty", Static)) == ("No jobs yet — the worker has not been given one.")
+        assert plain_text(pane.query_one("#jobs-empty", Static)) == "No jobs yet. First pop registers this worker."
         assert plain_text(pane.query_one("#job-detail-empty", Static)) == "Select a job to see its details."
         assert plain_text(pane.query_one("#job-count", Static)) == "0 jobs · 0 running"
         assert row_ids(pane) == []
@@ -268,9 +268,7 @@ async def test_an_unkept_job_shows_the_nothing_kept_sentence() -> None:
         await settle(pilot, app)
         await pilot.click("#job-job-prompt-1")
         await settle(pilot, app)
-        assert plain_text(pane.query_one("#job-text", Static)) == (
-            "Nothing is kept for this job: it ran while prompt text was hidden."
-        )
+        assert plain_text(pane.query_one("#job-text", Static)) == ("No prompt text was kept for this job.")
 
 
 async def test_a_prompt_job_shows_its_prompt_and_a_new_selection_refetches() -> None:

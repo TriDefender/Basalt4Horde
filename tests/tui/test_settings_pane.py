@@ -15,6 +15,7 @@ from basalt_worker.adapters.horde_client import HordeClient
 from basalt_worker.config.paths import CONFIG_DIR_ENV
 from basalt_worker.engine.ports import WorkerRefused
 from basalt_worker.tui.app import BridgeApp
+from basalt_worker.tui.messages import SettingsSave
 from basalt_worker.tui.panes.settings import SettingsPane
 from basalt_worker.tui.store import Store
 from tests.tui.layout import assert_layout
@@ -23,9 +24,16 @@ from tests.tui.layout import assert_layout
 class SettingsApp(App[None]):
     """Mount SettingsPane with the real UI layout checker."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.saved: list[SettingsSave] = []
+
     def compose(self) -> ComposeResult:
         with Vertical(id="main"):
             yield SettingsPane(id="settings-pane")
+
+    def on_settings_save(self, message: SettingsSave) -> None:
+        self.saved.append(message)
 
 
 async def test_settings_is_editable_masked_and_scrollable_at_supported_sizes() -> None:
@@ -38,9 +46,73 @@ async def test_settings_is_editable_masked_and_scrollable_at_supported_sizes() -
             assert pane.query_one("#basalt-key", Input).password
             assert pane.query_one("#horde-url", Input)
             assert pane.query_one("#worker-name", Input)
-            assert pane.query_one("#engine-mode", Input)
+            attached = pane.query_one("#mode-attached", Button)
+            managed = pane.query_one("#mode-managed", Button)
+            assert attached.region.y == managed.region.y
+            assert attached.region.right <= managed.region.x
             assert "First run" in pane.query_one("#first-run", Static).render().plain
+            assert "Configuration is active" not in pane.query_one("#first-run", Static).render().plain
+            assert all("masked; checked before saving" not in widget.render().plain for widget in pane.query(Static))
+            actions = pane.query_one("#key-actions")
+            validate = pane.query_one("#validate-key", Button)
+            key_result = pane.query_one("#key-result", Static)
+            basalt_label = next(
+                widget for widget in pane.query("Static") if widget.render().plain.startswith("Basalt API key")
+            )
+            assert actions.region.height == validate.region.height
+            assert key_result.region.y == actions.region.bottom
+            basalt_input = pane.query_one("#basalt-key", Input)
+            assert basalt_label.region.y < basalt_input.region.y
+            assert pane.query_one("#save-basalt-key", Button).region.y > basalt_input.region.y
+            assert pane.query_one("#settings-result", Static).region.bottom <= app.screen.region.bottom
             assert_layout(app)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_settings_save_and_cancel_preserve_drafts_without_exposing_secret(size: tuple[int, int]) -> None:
+    app = SettingsApp()
+    async with app.run_test(size=size) as pilot:
+        pane = app.query_one(SettingsPane)
+        state = Store().state
+        state.worker_state = "idle"
+        pane.render_state(state)
+        name = pane.query_one("#worker-name", Input)
+        original = name.value
+        name.value = "BasaltWorker-Draft"
+        selected = next(button for button in pane.query("#engine-mode Button") if button.variant == "primary")
+        other = next(button for button in pane.query("#engine-mode Button") if button is not selected)
+        other.focus()
+        await pilot.press("enter")
+        pane.query_one("#save-settings", Button).focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.saved[-1].settings.worker.name == "BasaltWorker-Draft"
+        assert other.id == f"mode-{app.saved[-1].settings.engine.mode}"
+        name.value = "BasaltWorker-Unsaved"
+        await pilot.click("#cancel-edits")
+        await pilot.pause()
+        assert name.value == original
+        assert selected.variant == "primary"
+        assert pane.query_one("#horde-key", Input).password
+        assert pane.query_one("#basalt-key", Input).password
+
+
+async def test_successful_save_reports_completion_even_without_changes(tmp_path: Path) -> None:
+    store = Store()
+    store.state.worker_state = "idle"
+    saved = tmp_path / "settings.json"
+    app = BridgeApp(store=store, save_settings=lambda settings: saved.write_text(settings.model_dump_json()))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("5")
+        await pilot.pause()
+        pane = app.query_one(SettingsPane)
+        pane.query_one("#worker-name", Input).value = "Test-Worker"
+        for _ in range(2):
+            pane.query_one("#settings-result", Static).update("")
+            await pilot.click("#save-settings")
+            await pilot.pause(0.4)
+            assert "Test-Worker" in saved.read_text()
+            assert pane.query_one("#settings-result", Static).render().plain == "Settings saved."
 
 
 async def test_runtime_refusal_is_visible_and_keeps_first_run_drafts(
