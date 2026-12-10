@@ -55,7 +55,7 @@ interactive native terminal.
 ## Observe (minutes 10–20)
 
 From the repository root in PowerShell, run
-`& .\dist\prototype-final\basalt-worker.exe` (or use
+`& .\dist\ui-audit\basalt-worker.exe` (or use
 `uv run python -m basalt_worker` from the source checkout). Observe the
 Dashboard, Jobs and Log panes. Verify the configured engine is ready and the
 worker's advertised model/context/threads make sense before allowing it to run.

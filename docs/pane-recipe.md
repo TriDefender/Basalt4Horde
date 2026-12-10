@@ -103,6 +103,13 @@ Log pane does.
 **Panes define no key bindings.** Every key is the shell's and is listed by the Help
 pane; a pane's controls are reached with the focus and enter/space, or with the mouse.
 
+The shell has six primary destinations: Dashboard, Jobs, Models, Engine, Settings and
+Logs. Keys `1`–`6` jump to them; `?` opens Help. Horde and worker details appear under
+Dashboard; Config & weights appears under Engine. Only the active parent shows its
+secondary links, and nested routes keep that parent marked active. Models opens the
+model card. All registered pane names remain valid for `PaneOpen` and `--pane`,
+including screenshot selection.
+
 **A first run opens on Settings.** Without a horde key the shell opens the Settings
 pane instead of the Dashboard. The Settings pane leads with its first-run section
 whenever `state.worker_state == "unconfigured"`: the API key, the worker name, the

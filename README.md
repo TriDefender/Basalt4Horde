@@ -49,19 +49,22 @@ The script requires native Windows Python with PyInstaller installed, builds
 output. Optional `-Python`, `-Dist`, and `-Work` parameters select the Python
 executable and output/work directories.
 
-The verified final prototype binary is `dist\prototype-final\basalt-worker.exe`.
+The Windows release with editable output limits is `dist\model-card-release\basalt-worker.exe`.
 From the repository root in PowerShell, launch it with:
 
 ```powershell
-& .\dist\prototype-final\basalt-worker.exe
+& .\dist\model-card-release\basalt-worker.exe
 ```
 
-Its matching `dist\prototype-final\build-receipt.json` records SHA-256
-`1ec445a45b47ebe7fb8eaff9479e2bfd6eaeaf31fe6457e477cf3aa5f428c205`.
-This is the prototype build with the functional Engine and Settings panes.
-Other build outputs, including the earlier `dist\basalt-worker.exe` documented
-in older verification evidence, are different binaries and do not establish
-those panes' presence.
+Its matching `dist\model-card-release\build-receipt.json` records SHA-256
+`cfaf1eaa0d72c016d022d2ab14a4799c53b1f11d2c3515ec9c40ec2c06f1259d`.
+For the previous UI audit release,
+`dist\ui-audit\source-manifest.json` records SHA-256 hashes for the packaged
+application sources and locked build inputs; rebuild if any manifest entry
+differs from the current checkout. Before/after native SVG screenshots and the
+release evidence, including fresh 80×24 and 200×60 compact Dashboard captures,
+are under `tests/artifacts/ui-audit/release/`. The older
+`dist\prototype-final` executable is retained unchanged.
 
 ### Windows source run
 
@@ -79,9 +82,8 @@ connection and runtime values. With no resolved Horde key, the app opens
 Settings; enter the key and select **Validate & save**. Validation checks the
 account at the selected Horde URL before saving the credential and installing
 it in the current runtime. Then use **Save settings** to persist edited
-connection/engine settings. This source-run instruction is not a claim that the
-current source differs from historical build outputs; the final prototype
-executable above is the one identified as containing these panes.
+connection/engine settings. The audited release executable above is the
+packaged build identified by its receipt and source manifest.
 
 ## Configuration and credentials
 
