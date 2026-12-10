@@ -229,12 +229,19 @@ class HordeClient:
         return dict(await self._send_ok("DELETE", f"{_WORKERS}/{quote(worker_id, safe='')}"))
 
     async def worker_messages(
-        self, worker_id: str | None = None, validity: str = "active", page: int = 1
+        self,
+        worker_id: str | None = None,
+        validity: str = "active",
+        page: int = 1,
+        *,
+        user_id: str | None = None,
     ) -> list[dict]:
-        """List moderator messages, optionally narrowed to one worker and validity."""
+        """List worker messages, optionally scoped to an owner, worker and validity."""
         params: dict[str, Any] = {"validity": validity, "page": page}
         if worker_id is not None:
             params["worker_id"] = worker_id
+        if user_id is not None:
+            params["user_id"] = user_id
         body = await self._send_ok("GET", f"{_WORKERS}/messages", params=params)
         return [dict(entry) for entry in body] if isinstance(body, list) else []
 

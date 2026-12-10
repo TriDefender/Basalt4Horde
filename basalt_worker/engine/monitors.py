@@ -227,18 +227,25 @@ class HordeMonitor:
                 await self._bus.publish(HordeEvent(kind="news", payload=news))
             succeeded = True
 
-        # f) active moderator messages; a never-seen one raises an alert keyed by its id
-        try:
-            messages = await self._horde.worker_messages(validity="active")
-        except Exception as exc:
-            first_error = first_error or exc
-            await self._alert_rejected_key(exc)
-        else:
-            self._messages = messages
-            await self._bus.publish(HordeEvent(kind="messages", payload=messages))
-            for message in messages:
-                await self._alert_new_message(message)
-            succeeded = True
+        # f) active messages scoped to the owner's account (unscoped listing can be moderator-only)
+        user_id = None if self._account is None else self._account.get("id")
+        worker_id = None if self._worker_record is None else self._worker_record.get("id")
+        if user_id is not None or worker_id is not None:
+            try:
+                messages = await self._horde.worker_messages(
+                    worker_id=None if user_id is not None or worker_id is None else str(worker_id),
+                    validity="active",
+                    user_id=None if user_id is None else str(user_id),
+                )
+            except Exception as exc:
+                first_error = first_error or exc
+                await self._alert_rejected_key(exc)
+            else:
+                self._messages = messages
+                await self._bus.publish(HordeEvent(kind="messages", payload=messages))
+                for message in messages:
+                    await self._alert_new_message(message)
+                succeeded = True
 
         # g) the horde's model reference, fetched only once per configured interval and published on change
         now = self._clock()
@@ -318,8 +325,12 @@ class HordeMonitor:
         return None
 
     async def _alert_rejected_key(self, exc: Exception) -> None:
-        """Raise the rejected-key alert once per episode when ``exc`` is a 401/403 horde error."""
-        if not isinstance(exc, HordeError) or exc.status not in (401, 403) or self._key_alert_active:
+        """Raise the rejected-key alert for authentication failures, not permission refusals."""
+        if (
+            not isinstance(exc, HordeError)
+            or (exc.status != 401 and exc.rc != "InvalidAPIKey")
+            or self._key_alert_active
+        ):
             return
         self._key_alert_active = True
         await self._bus.publish(

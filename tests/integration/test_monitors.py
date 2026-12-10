@@ -94,7 +94,7 @@ def seeded_fake() -> FakeHorde:
     fake.account = {"username": "owner", "id": "user-1", "kudos": 12.0, "trusted": True}
     fake.performance = {"queued_text_requests": 2, "text_worker_count": 7}
     fake.news = [{"id": "n-1", "title": "hello"}]
-    fake.messages = [{"id": "m-1", "message": "please behave", "validity": "active"}]
+    fake.messages = [{"id": "m-1", "message": "please behave", "validity": "active", "worker_id": "w-1"}]
     fake.models = [{"name": "gemma-3", "count": 1}, {"count": 0}]
     return fake
 
@@ -439,6 +439,69 @@ async def test_a_rejected_key_alerts_once_per_episode() -> None:
         assert len([a for a in alerts(events) if a.key == "horde-key"]) == 2
 
 
+async def test_owner_monitor_scopes_messages_and_keeps_account_and_worker_stats() -> None:
+    """A valid ordinary account gets its own messages without a moderator-only list request."""
+    fake = seeded_fake()
+    own_message = {"id": "owner-message", "message": "owner notice", "validity": "active"}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/workers/messages"):
+            if request.url.params.get("user_id") != "user-1":
+                return httpx.Response(403, json={"rc": "NotModerator", "message": "moderator access required"})
+            return httpx.Response(200, json=[own_message])
+        return await fake._handle(request)
+
+    clock = FakeClock()
+    async with HordeClient(BASE_URL, fake.api_key, transport=httpx.MockTransport(handler)) as client:
+        monitor, bus, events = harness(client, clock, make_settings())
+        await monitor.refresh()
+        await bus.wait_idle()
+
+    assert monitor.account == fake.account
+    assert monitor.worker_record == fake.workers["w-1"]
+    assert monitor.messages == [own_message]
+    assert [(alert.key, alert.body) for alert in alerts(events)] == [("moderator-owner-message", "owner notice")]
+    assert not any(alert.key == "horde-key" for alert in alerts(events))
+    assert monitor.stale is False
+
+
+async def test_monitor_permission_403_is_not_reported_as_invalid_api_key() -> None:
+    """A permission refusal remains a monitor error, not a rejected credential alert."""
+    fake = seeded_fake()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/workers/messages"):
+            return httpx.Response(403, json={"rc": "NotModerator", "message": "moderator access required"})
+        return await fake._handle(request)
+
+    clock = FakeClock()
+    async with HordeClient(BASE_URL, fake.api_key, transport=httpx.MockTransport(handler)) as client:
+        monitor, bus, events = harness(client, clock, make_settings())
+        await monitor.refresh()
+        await bus.wait_idle()
+
+    assert monitor.stale is True
+    assert error_payloads(events) == [{"status": 403, "rc": "NotModerator", "message": "moderator access required"}]
+    assert not any(alert.key == "horde-key" for alert in alerts(events))
+
+
+async def test_monitor_skips_unscoped_messages_when_account_and_worker_ids_are_unknown() -> None:
+    """Without either identity, the monitor never asks for the moderator-only unscoped list."""
+    fake = seeded_fake()
+    fake.account = {"username": "owner", "kudos": 12.0, "trusted": True}
+    fake.workers.clear()
+    clock = FakeClock()
+
+    async with fake.client() as client:
+        monitor, bus, events = harness(client, clock, make_settings())
+        await monitor.refresh()
+        await bus.wait_idle()
+
+    assert ("GET", "/api/v2/workers/messages", fake.api_key) not in fake.calls
+    assert monitor.messages == []
+    assert not any(alert.key == "horde-key" for alert in alerts(events))
+
+
 async def test_maintenance_mode_alerts_once_per_episode() -> None:
     """Maintenance alerts once, stays quiet while it lasts and alerts again after a clear spell."""
     fake = seeded_fake()
@@ -480,7 +543,7 @@ async def test_moderator_messages_alert_once_by_id() -> None:
         await monitor.refresh()  # the same message again
         await bus.wait_idle()
         assert [a.key for a in alerts(events)] == ["moderator-m-1"]
-        fake.messages.append({"id": "m-2", "message": "second notice", "validity": "active"})
+        fake.messages.append({"id": "m-2", "message": "second notice", "validity": "active", "worker_id": "w-1"})
         await monitor.refresh()
         await bus.wait_idle()
         mod_alerts = alerts(events)
