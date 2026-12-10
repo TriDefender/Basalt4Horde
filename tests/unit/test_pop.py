@@ -97,6 +97,14 @@ def test_pop_body_values_mirror_the_card() -> None:
     assert body["model_id"] == built.get("model_id")
 
 
+def test_pop_omits_unknown_engine_context_instead_of_advertising_a_guess() -> None:
+    engine = EngineFacts(**{**READY_ENGINE, "n_ctx": None})
+    card = build_card(engine, HordeFacts(), CardOverrides())
+    body = build_pop_body(card, worker_name="worker-1")
+    assert "max_context_length" not in body
+    assert "max_context_length" not in body["chat_limits"]
+
+
 def test_pop_body_never_contains_extra_slow_worker() -> None:
     assert "extra_slow_worker" not in build_pop_body(chat_card(), worker_name="worker-1")
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from basalt_worker.core.model_card import (
-    ADVERTISED_CONTEXT_CAP,
     BRIDGE_BACKED_FEATURES,
     DEFAULT_IMAGE_TRANSPORTS,
     GRAMMAR_GATED_FEATURES,
@@ -74,32 +73,32 @@ def test_override_name_alone_can_make_the_card_ready() -> None:
     assert built.is_ready() is True
 
 
-def test_context_length_leaves_headroom_below_engine_n_ctx() -> None:
-    assert make_card(ready_engine(n_ctx=8192)).get("max_context_length") == 8192 - 256
+def test_context_length_matches_engine_n_ctx_without_an_operator_margin() -> None:
+    assert make_card(ready_engine(n_ctx=8192)).get("max_context_length") == 8192
 
 
-def test_context_length_clamped_to_advertised_cap() -> None:
-    assert make_card(ready_engine(n_ctx=2_000_000)).get("max_context_length") == ADVERTISED_CONTEXT_CAP
+def test_context_length_is_not_capped_below_engine_n_ctx() -> None:
+    assert make_card(ready_engine(n_ctx=2_000_000)).get("max_context_length") == 2_000_000
 
 
-def test_context_length_clamped_up_to_horde_minimum() -> None:
-    assert make_card(ready_engine(n_ctx=100)).get("max_context_length") == 80
+def test_context_length_is_not_inflated_to_a_protocol_minimum() -> None:
+    assert make_card(ready_engine(n_ctx=15)).get("max_context_length") == 15
 
 
-def test_context_length_falls_back_with_note_when_engine_reports_no_context() -> None:
+def test_context_length_is_unknown_when_engine_reports_no_context() -> None:
     field = make_card(ready_engine(n_ctx=None)).fields["max_context_length"]
-    assert field.value == 8192
-    assert field.note == "engine reports no context; using 8192"
+    assert field.value is None
+    assert field.note == "engine does not report context length"
 
 
-def test_context_length_override_wins_with_user_source() -> None:
+def test_context_length_cannot_be_overridden_by_operator_settings() -> None:
     field = make_card(overrides=CardOverrides(max_context_length=4096)).fields["max_context_length"]
-    assert field.value == 4096
-    assert field.source == "user"
+    assert field.value == 8192
+    assert field.source == "engine"
 
 
 def test_max_length_defaults_to_half_the_advertised_context() -> None:
-    assert make_card().get("max_length") == (8192 - 256) // 2
+    assert make_card().get("max_length") == 8192 // 2
 
 
 def test_max_length_default_source_is_default() -> None:
@@ -112,8 +111,8 @@ def test_max_length_override_used_with_user_source() -> None:
     assert field.source == "user"
 
 
-def test_max_length_clamped_up_to_horde_minimum() -> None:
-    assert make_card(overrides=CardOverrides(max_length=1)).get("max_length") == 16
+def test_max_length_one_is_not_inflated() -> None:
+    assert make_card(overrides=CardOverrides(max_length=1)).get("max_length") == 1
 
 
 def test_max_length_clamped_down_to_horde_maximum() -> None:

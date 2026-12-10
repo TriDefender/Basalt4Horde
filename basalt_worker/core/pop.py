@@ -21,7 +21,6 @@ def build_pop_body(card: ModelCard, *, worker_name: str) -> dict[str, Any]:
         "name": worker_name,
         "models": list(card.get("models") or []),
         "max_length": card.get("max_length"),
-        "max_context_length": card.get("max_context_length"),
         "threads": card.get("threads"),
         "prompt_jobs": card.get("prompt_jobs"),
         "priority_usernames": list(card.get("priority_usernames") or []),
@@ -29,6 +28,9 @@ def build_pop_body(card: ModelCard, *, worker_name: str) -> dict[str, Any]:
         "amount": 1,
         "bridge_agent": BRIDGE_AGENT,
     }
+    context_length = card.get("max_context_length")
+    if context_length is not None:
+        body["max_context_length"] = context_length
     if card.get("chat_jobs"):
         body["chat_jobs"] = True
         body["chat_features"] = list(card.features())

@@ -19,7 +19,10 @@ Two rules live here because they are about the advertisement itself:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from basalt_worker.adapters.basalt_config import engine_keeps_stop
@@ -57,15 +60,12 @@ def overrides_from_settings(settings: Settings) -> CardOverrides:
     return CardOverrides(
         model_name=card.model_name,
         max_length=card.max_length,
-        max_context_length=card.max_context_length,
-        threads=card.threads,
         prompt_jobs=card.prompt_jobs,
         chat_jobs=card.chat_jobs,
         chat_features=tuple(card.chat_features) if card.chat_features is not None else None,
         image_transports=tuple(card.image_transports) if card.image_transports is not None else None,
         tools_max_temperature=card.tools_max_temperature,
         priority_usernames=tuple(card.priority_usernames),
-        vision=card.vision,
         prompt_overflow_refused=card.prompt_overflow_refused,
     )
 
@@ -81,6 +81,42 @@ def known_more_samplers(engine: EngineFacts, seen: bool | None) -> bool | None:
     return engine.more_samplers if engine.more_samplers is not None else seen
 
 
+@lru_cache(maxsize=16)
+def _config_values(path: Path, stamp: int, size: int, model: str) -> tuple[Any, Any, Any]:
+    document = json.loads(path.read_bytes())
+    entries = document.get("models") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        return None, None, None
+    matches = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and model
+        in (
+            entry.get("alias"),
+            entry.get("model"),
+            Path(str(entry.get("model", ""))).name,
+            Path(str(entry.get("model", ""))).stem,
+        )
+    ]
+    if len(matches) != 1:
+        return None, None, None
+    defaults = document.get("engine")
+    options = {**(defaults if isinstance(defaults, dict) else {}), **matches[0]}
+    return options.get("max-running"), options.get("max-context"), options.get("vision")
+
+
+def _model_config(engine: EngineFacts, settings: Settings) -> tuple[Any, Any, Any]:
+    if engine.loaded and engine.model_id and settings.engine.active_config:
+        path = Path(settings.engine.active_config)
+        try:
+            stat = path.stat()
+            return _config_values(path, stat.st_mtime_ns, stat.st_size, engine.model_id)
+        except (OSError, ValueError):
+            pass
+    return None, None, None
+
+
 def signature(
     engine: EngineFacts,
     horde: HordeFacts,
@@ -94,7 +130,15 @@ def signature(
     the rebuild. Readiness is not part of it — it also depends on the engine's state, which
     changes far more often than the card does.
     """
-    return (engine, horde, overrides_from_settings(settings), vision_probe, more_samplers, settings.worker.name)
+    return (
+        engine,
+        horde,
+        overrides_from_settings(settings),
+        vision_probe,
+        more_samplers,
+        settings.worker.name,
+        _model_config(engine, settings),
+    )
 
 
 def readiness(card: ModelCard, engine: EngineFacts, engine_state: str) -> tuple[bool, str]:
@@ -143,7 +187,30 @@ def derive(
     ``more_samplers`` is what :func:`known_more_samplers` resolved; it reaches only the
     capabilities, which the runners read instead of learning the same refusal again.
     """
-    card = build_card(engine, horde, overrides_from_settings(settings), vision_probe)
+    threads, context, vision = _model_config(engine, settings)
+    overrides = overrides_from_settings(settings)
+    configured = []
+    if type(threads) is int and 1 <= threads <= 64:
+        engine = replace(engine, concurrency=threads)
+        configured.append("threads")
+    if type(context) is int and context > 0:
+        engine = replace(engine, n_ctx=context)
+        configured.append("max_context_length")
+    if (
+        type(vision) in (bool, int)
+        or isinstance(vision, str)
+        and vision.lower() in ("off", "no", "cpu", "dynamic", "on")
+    ):
+        enabled = vision if isinstance(vision, bool) else str(vision).lower() not in ("no", "off")
+        engine = replace(engine, input_modalities=("text", "image") if enabled else ("text",))
+        vision_probe = None
+        if overrides.chat_features is not None and enabled:
+            overrides.chat_features = (*overrides.chat_features, "vision")
+        configured.append("vision")
+    card = build_card(engine, horde, overrides, vision_probe)
+    for name in configured:
+        if name in card.fields:
+            card.fields[name] = replace(card.fields[name], source="config")
     ready, reason = readiness(card, engine, engine_state)
     body = (
         build_pop_body(card, worker_name=settings.worker.name)

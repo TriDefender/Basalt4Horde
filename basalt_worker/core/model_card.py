@@ -44,21 +44,18 @@ GRAMMAR_GATED_FEATURES: frozenset[str] = frozenset(
     {"tools", "json_object", "json_schema", "tools_with_response_format"}
 )
 
-HORDE_MIN_LENGTH = 16
 HORDE_MAX_LENGTH = 16384
 HORDE_MAX_THREADS = 50
 HORDE_MIN_CONTEXT = 80
 HORDE_MAX_CONTEXT = 1_048_576
 CONTEXT_HEADROOM = 256
-UNKNOWN_N_CTX = 8192
 AUTO_LENGTH_CAP = 16384
-ADVERTISED_CONTEXT_CAP = 262_144
 
 DEFAULT_IMAGE_TRANSPORTS: tuple[str, ...] = ("url", "base64", "messages_url")
 
 _NOTE_MODEL_LISTED = "listed in the horde's model reference"
 _NOTE_MODEL_UNKNOWN = "unknown to the horde: uptime kudos x0.5, priced as a 2.7B model"
-_NOTE_CONTEXT_UNKNOWN = "engine reports no context; using 8192"
+_NOTE_CONTEXT_UNKNOWN = "engine does not report context length"
 _NOTE_THREADS_UNKNOWN = "engine reports no slot count; using 1"
 _NOTE_NOT_BASALT = "engine is not Basalt"
 _NOTE_FIT_MAX_TOKENS = "engine clamps instead of refusing (fit-max-tokens)"
@@ -177,20 +174,16 @@ def build_card(
     fields["reachable"] = CardField("reachable", engine.reachable, "engine")
     fields["loaded"] = CardField("loaded", engine.loaded, "engine")
 
-    if overrides.max_context_length is not None:
-        raw_context, context_source, context_note = overrides.max_context_length, "user", ""
-    elif engine.n_ctx is not None:
-        raw_context, context_source, context_note = engine.n_ctx - CONTEXT_HEADROOM, "engine", ""
-    else:
-        raw_context, context_source, context_note = UNKNOWN_N_CTX, "engine", _NOTE_CONTEXT_UNKNOWN
-    context = _clamp(raw_context, HORDE_MIN_CONTEXT, ADVERTISED_CONTEXT_CAP)
-    fields["max_context_length"] = CardField("max_context_length", context, context_source, note=context_note)
+    context = engine.n_ctx
+    fields["max_context_length"] = CardField(
+        "max_context_length", context, "engine", note="" if context is not None else _NOTE_CONTEXT_UNKNOWN
+    )
 
     if overrides.max_length is not None:
         raw_length, length_source = overrides.max_length, "user"
     else:
-        raw_length, length_source = min(AUTO_LENGTH_CAP, context // 2), "default"
-    length = _clamp(raw_length, HORDE_MIN_LENGTH, HORDE_MAX_LENGTH)
+        raw_length, length_source = min(AUTO_LENGTH_CAP, (context or 8192) // 2), "default"
+    length = _clamp(raw_length, 1, HORDE_MAX_LENGTH)
     fields["max_length"] = CardField("max_length", length, length_source)
 
     if overrides.threads:
@@ -219,7 +212,9 @@ def build_card(
         fields["chat_features"] = CardField("chat_features", features, feature_set_source, note=feature_note)
         for feature in features:
             fields[feature] = CardField(feature, True, feature_sources[feature])
-        limits: dict[str, Any] = {"max_context_length": context, "max_length": length}
+        limits: dict[str, Any] = {"max_length": length}
+        if context is not None:
+            limits["max_context_length"] = context
         if overrides.tools_max_temperature is not None:
             limits["tools_max_temperature"] = overrides.tools_max_temperature
         fields["chat_limits"] = CardField("chat_limits", limits, "default")

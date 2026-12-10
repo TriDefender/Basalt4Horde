@@ -1,6 +1,7 @@
 # The model card: what the bridge advertises to the horde
 
-Reference for the owner who has to understand (or override) what every pop declares.
+Reference for the owner who has to understand what every pop declares and which fields
+can be configured.
 Every rule states where it lives. All clamps and constants below are the literals in
 `basalt_worker/core/model_card.py` unless another file is named.
 
@@ -45,8 +46,8 @@ user-chosen feature sets too (`build_card`, `_chat_feature_set`).
 | `models` | `card.model_name` override, else the engine's `model_id` (from `/v1/models`) | horde item bounds: 3..255 chars per name (snapshot) | `user`, `engine`; note says `listed in the horde's model reference` or `unknown to the horde: uptime kudos x0.5, priced as a 2.7B model` |
 | `reachable` | engine answers `/health` | — | `engine` |
 | `loaded` | `/v1/status` `loaded` | — | `engine` |
-| `max_context_length` | override; else engine `n_ctx − 256` (`CONTEXT_HEADROOM = 256`); else `8192` (`UNKNOWN_N_CTX`, note *"engine reports no context; using 8192"*) | clamped to `[80, 262 144]` (`HORDE_MIN_CONTEXT`, `ADVERTISED_CONTEXT_CAP` — deliberately below the horde's own maximum 1 048 576) | `user`, `engine` (both the derived and the 8192 fallback) |
-| `max_length` | override; else `min(16384, max_context_length ÷ 2)` (`AUTO_LENGTH_CAP = 16384`) | clamped to `[16, 16384]` (`HORDE_MIN_LENGTH`, `HORDE_MAX_LENGTH`) | `user`, `default` |
+| `max_context_length` | engine `n_ctx` exactly; no margin or clamp. If `n_ctx` is unknown, the card value is unknown, with note *"engine does not report context length"* | no application-side minimum/maximum; the checked-in Horde pop schema declares an integer without a range | `engine` |
+| `max_length` | configured `card.max_length`; else `max(1, min(16384, floor(effective_context ÷ 2)))`, where effective context is engine `n_ctx`, or 8192 only for choosing the automatic output limit when context is unknown (`AUTO_LENGTH_CAP = 16384`) | configured/advertised value is 1..16384; never inflated to 16 (`HORDE_MAX_LENGTH`) | `user`, `default` |
 | `threads` | override; else the engine's reported serving slots (`concurrency.serving`, `/v1/status`); else 1 with note | clamped to `[1, 50]` (`HORDE_MAX_THREADS`) | `user`, `engine` |
 | `prompt_jobs` | the user setting, passed through | — | `user` |
 | `chat_jobs` | the user setting **and** `engine.is_basalt`; note *"engine is not Basalt"* when the user wants chat on a non-Basalt engine | — | `user`, `engine` |
@@ -54,7 +55,7 @@ user-chosen feature sets too (`build_card`, `_chat_feature_set`).
 | `model_id` | the advertised model name; chat jobs only | must be one of `models` (snapshot `ChatDeclarationInvalid` rule) | `user`, `engine` |
 | `chat_features` | the resolved feature tuple (§5), sorted | only known feature names (`KNOWN_CHAT_FEATURES`) | `user`, `engine`, `probe`, `default` |
 | `<feature>` | one boolean field per advertised feature, with the feature's own provenance | — | `user`, `engine`, `probe`, `default` |
-| `chat_limits` | `{"max_context_length": <card>, "max_length": <card>}` plus `"tools_max_temperature"` when the override is set | `tools_max_temperature ≥ 0` (setting validation); negative values are refused by the horde (snapshot) | `default` (with the override value inside) |
+| `chat_limits` | `{"max_length": <card>}` plus `max_context_length` only when engine `n_ctx` is known, and `tools_max_temperature` when configured | `tools_max_temperature ≥ 0` (setting validation); negative values are refused by the horde (snapshot) | `default` (with configured values inside) |
 | `image_transports` | the override list, else `("url", "base64", "messages_url")` (`DEFAULT_IMAGE_TRANSPORTS`); present only when vision is advertised | unknown names ignored by the horde (snapshot) | `user`, `default` |
 
 Sources of the inputs: engine facts are refreshed every 2 s by the engine watch
@@ -89,15 +90,17 @@ than `online` also withholds pops (`_pop` returns nothing; `not_ready_reason` re
 ## 4. Overrides
 
 `CardOverrideSettings` (`basalt_worker/config/settings.py`), carried into the card by
-`card_builder.overrides_from_settings`. Every `None` (or unset list) means **auto** —
-derive from the engine; a value always means the user's value (source `user`), but it is
-still clamped and still subject to the engine gates of §5.
+`card_builder.overrides_from_settings`. Every `None` (or unset list) means **auto**.
+`max_context_length` is a legacy persisted setting, accepted for configuration
+compatibility but ignored: context is always derived from engine `n_ctx`. A value for
+`max_length` is honored as configured within its validated range; other overrides follow
+the rules below and remain subject to the engine gates of §5.
 
 | Setting | Type / range | Effect |
 |---|---|---|
 | `model_name` | str or None | the advertised model name; None = the engine's id |
-| `max_length` | int 16..16384 | overrides the automatic `min(16384, context/2)`; clamped again by the card |
-| `max_context_length` | int 80..1048576 | overrides `n_ctx − 256`; clamped to 80..262144 |
+| `max_length` | int 1..16384 or None | None derives `max(1, min(16384, floor(effective_context/2)))`; effective context is engine `n_ctx`, or 8192 for this calculation only when unknown. Values are not inflated to 16. The same limit is advertised in pop/chat limits and used as the prompt/chat runner cap. |
+| `max_context_length` | legacy int 80..1048576 or None | accepted and persisted for compatibility, but ignored. The card and pop use engine `n_ctx` exactly. If unknown, the card shows unknown and both pop `max_context_length` and `chat_limits.max_context_length` are omitted. |
 | `threads` | int 1..50 | overrides the engine's slot count |
 | `prompt_jobs` | bool (default true) | accept plain text jobs |
 | `chat_jobs` | bool (default true) | *want* chat jobs; still requires Basalt and, when on, the chat keys in the pop body |

@@ -17,6 +17,15 @@ from basalt_worker.config.settings import (
 )
 
 
+@pytest.mark.parametrize("field", ["config_dirs", "model_dirs"])
+def test_quoted_directory_from_saved_settings(field: str) -> None:
+    path = r"D:\Example Models\Basalt"
+    settings = Settings.model_validate({"engine": {field: [f' "{path}" ']}})
+    assert settings.engine.model_dump()[field] == [path]
+    with pytest.raises(ValidationError):
+        EngineSettings.model_validate({field: [f'"{path}']})
+
+
 def test_defaults_are_valid_and_complete() -> None:
     """A bare Settings() must validate and carry every documented default value."""
     settings = Settings()
@@ -55,7 +64,7 @@ def test_defaults_are_valid_and_complete() -> None:
         (WorkerSettings, "exit_drain_timeout_s", -1.0),
         (WorkerSettings, "maintenance_message", "x" * 1001),
         (EngineSettings, "start_timeout_s", 9.0),
-        (CardOverrideSettings, "max_length", 15),
+        (CardOverrideSettings, "max_length", 0),
         (CardOverrideSettings, "max_length", 16385),
         (CardOverrideSettings, "max_context_length", 79),
         (CardOverrideSettings, "max_context_length", 1_048_577),
@@ -80,7 +89,8 @@ def test_out_of_range_values_are_rejected(model: type, field: str, bad_value: fl
         (WorkerSettings, "exit_drain_timeout_s", 0.0),
         (WorkerSettings, "maintenance_message", "x" * 1000),
         (EngineSettings, "start_timeout_s", 10.0),
-        (CardOverrideSettings, "max_length", 16),
+        (CardOverrideSettings, "max_length", 1),
+        (CardOverrideSettings, "max_length", 15),
         (CardOverrideSettings, "max_length", 16384),
         (CardOverrideSettings, "max_context_length", 80),
         (CardOverrideSettings, "max_context_length", 1_048_576),

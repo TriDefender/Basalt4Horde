@@ -92,8 +92,8 @@ def test_build_base_request_shape() -> None:
 
 
 def test_max_tokens_clamps_low_and_high() -> None:
-    assert build({"max_length": 5}).request["max_tokens"] == 16
-    assert build({"max_length": 1}).request["max_tokens"] == 16
+    assert build({"max_length": 1}, max_length_cap=1).request["max_tokens"] == 1
+    assert build({"max_length": 15}).request["max_tokens"] == 15
     assert build({"max_length": 10_000}).request["max_tokens"] == CAP
     assert build({"max_length": 300}).request["max_tokens"] == 300
 

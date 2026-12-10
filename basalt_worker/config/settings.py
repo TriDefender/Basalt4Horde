@@ -77,7 +77,7 @@ class CardOverrideSettings(BaseModel):
     model_config = _MODEL_CONFIG
 
     model_name: str | None = None
-    max_length: int | None = Field(default=None, ge=16, le=16384)
+    max_length: int | None = Field(default=None, ge=1, le=16384)
     max_context_length: int | None = Field(default=None, ge=80, le=1_048_576)
     threads: int | None = Field(default=None, ge=1, le=50)
     prompt_jobs: bool = True
@@ -105,6 +105,20 @@ class EngineSettings(BaseModel):
     more_samplers: bool = True  # launch ignores this: a managed start always passes --more-samplers on
     auto_restart: bool = True
     start_timeout_s: float = Field(default=900.0, ge=10)
+
+    @field_validator("config_dirs", "model_dirs")
+    @classmethod
+    def normalize_directories(cls, directories: list[str]) -> list[str]:
+        """Accept Explorer's Copy as path format, including previously saved entries."""
+        cleaned = []
+        for directory in directories:
+            path = directory.strip()
+            if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
+                path = path[1:-1]
+            if not path or '"' in path:
+                raise ValueError("Enter a directory path without embedded or unmatched double quotes.")
+            cleaned.append(path)
+        return cleaned
 
 
 class AdapterSettings(BaseModel):

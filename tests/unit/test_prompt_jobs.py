@@ -35,8 +35,9 @@ def test_missing_none_and_zero_max_length_default_to_80() -> None:
     assert _build().request["max_length"] == 80
 
 
-def test_max_length_is_floored_at_16() -> None:
-    assert _build({"max_length": 10}).request["max_length"] == 16
+def test_max_length_one_is_forwarded_without_a_sixteen_token_floor() -> None:
+    assert _build({"max_length": 1}, max_length_cap=1).request["max_length"] == 1
+    assert _build({"max_length": 15}).request["max_length"] == 15
 
 
 def test_max_length_is_capped() -> None:

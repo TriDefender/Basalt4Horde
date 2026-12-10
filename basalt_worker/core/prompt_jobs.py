@@ -24,7 +24,6 @@ from basalt_worker.core.samplers import (
     unsupported_sampler_notes,
 )
 
-_MIN_LENGTH = 16  # the engine refuses shorter generations
 _SEED_MAX = 2**31 - 1  # the worker reports the seed it chose on submit
 
 
@@ -61,7 +60,7 @@ def build_raw_request(
 
     `prompt` is the already-adapted prompt and always wins over `payload["prompt"]`;
     `seed` is the worker's own choice and must land in 1..2**31 - 1 (ValueError
-    otherwise); `max_length` is clamped to 16..`max_length_cap` (80 when unset). The
+    otherwise); `max_length` is clamped to 1..`max_length_cap` (80 when unset). The
     A value past the engine's range is clipped to that bound (top_k above 64 becomes 64,
     below 1 becomes 1). Optional samplers that stay on and have no top_k get top_k 64,
     because a missing top_k is 0 to the engine and that combination faults. They are
@@ -71,7 +70,7 @@ def build_raw_request(
         raise ValueError(f"seed must be in 1..{_SEED_MAX}, got {seed}")
     request: dict[str, Any] = {
         "prompt": prompt,
-        "max_length": max(_MIN_LENGTH, min(int(payload.get("max_length") or 80), max_length_cap)),
+        "max_length": max(1, min(int(payload.get("max_length") or 80), max_length_cap)),
         "seed": seed,  # chosen by the worker, reported on submit
     }
     for name in RAW_PASSTHROUGH:

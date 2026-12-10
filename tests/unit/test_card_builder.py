@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,6 +25,28 @@ from basalt_worker.engine.card_builder import (
 )
 
 NO_KEY_REASON = "the engine sleeps until /wake (an external GPU owner holds it)"
+
+
+@pytest.mark.parametrize(("vision", "expected"), [("no", False), ("off", False), ("cpu", True), (0, True)])
+def test_advertisement_uses_active_model_config(tmp_path: Path, vision: object, expected: bool) -> None:
+    path = tmp_path / "engine.json"
+    path.write_text(
+        json.dumps(
+            {
+                "engine": {"max-context": 32768},
+                "models": [
+                    {"alias": "other", "max-running": 1},
+                    {"alias": "qwen-test", "max-running": 3, "vision": vision},
+                ],
+            }
+        )
+    )
+    settings = Settings()
+    settings.engine.active_config = str(path)
+    ad = derive(ready_engine(), HordeFacts(), settings, None)
+    assert ad.pop_body["threads"] == 3
+    assert ad.pop_body["max_context_length"] == ad.pop_body["chat_limits"]["max_context_length"] == 32768
+    assert ad.capabilities.vision is expected
 
 
 def ready_engine(**changes: Any) -> EngineFacts:
@@ -53,7 +77,7 @@ def test_a_ready_engine_yields_the_card_its_pop_body_and_agreeing_capabilities()
     assert body["bridge_agent"] == BRIDGE_AGENT
     assert body["models"] == ["qwen-test"]
     assert body["threads"] == 4  # the engine's reported serving slots (D6)
-    assert body["max_length"] == HORDE_MAX_LENGTH and body["max_context_length"] == 65536 - 256
+    assert body["max_length"] == HORDE_MAX_LENGTH and body["max_context_length"] == 65536
     assert body["chat_jobs"] is True and body["amount"] == 1
     assert "extra_slow_worker" not in body
     capabilities = advertisement.capabilities
@@ -101,10 +125,20 @@ def test_an_override_reaches_the_card_the_body_and_the_capabilities() -> None:
     advertisement = derive(ready_engine(), HordeFacts(), settings, None)
 
     body = advertisement.pop_body
-    assert body["models"] == ["my-model"] and body["max_length"] == 4096 and body["threads"] == 2
+    assert body["models"] == ["my-model"] and body["max_length"] == 4096 and body["threads"] == 4
     assert "chat_jobs" not in body  # chat jobs switched off by the user
     assert advertisement.capabilities.max_length == 4096
     assert advertisement.capabilities.chat_jobs is False
+
+
+@pytest.mark.parametrize("max_length", [1, 15, 16, 16384])
+def test_output_limit_is_persistable_advertised_and_used_as_runner_cap(max_length: int) -> None:
+    """A configured output limit survives settings, the fake pop, chat limits, and runner capabilities."""
+    settings = Settings(card=CardOverrideSettings(max_length=max_length))
+    advertisement = derive(ready_engine(), HordeFacts(), settings, None)
+    assert advertisement.pop_body["max_length"] == max_length
+    assert advertisement.pop_body["chat_limits"]["max_length"] == max_length
+    assert advertisement.capabilities.max_length == max_length
 
 
 def test_vision_follows_the_probe_verdict_and_an_inconclusive_one_keeps_it() -> None:
@@ -182,15 +216,12 @@ def test_overrides_from_settings_maps_every_setting_and_turns_lists_into_tuples(
     assert overrides == CardOverrides(
         model_name="m",
         max_length=2048,
-        max_context_length=8192,
-        threads=3,
         prompt_jobs=False,
         chat_jobs=False,
         chat_features=("tools",),
         image_transports=("url",),
         tools_max_temperature=0.5,
         priority_usernames=("alice",),
-        vision="off",
         prompt_overflow_refused="on",
     )
     assert overrides_from_settings(Settings()).chat_features is None  # None means auto

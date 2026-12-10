@@ -21,7 +21,6 @@ EFFORT_MAP: dict[str, str] = {"minimal": "low", "xhigh": "max"}  # horde effort 
 STOP_LIMIT = 4  # OpenAI `stop` list cap (the horde chat cap is also 4)
 VALID_FINISH: tuple[str, ...] = ("stop", "length", "content_filter", "tool_calls")
 
-_MIN_TOKENS = 16
 _DEFAULT_TOKENS = 512
 
 
@@ -69,9 +68,9 @@ def strip_images(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _max_tokens(raw: Any, cap: int) -> int:
-    """The engine's max_tokens: a missing or non-numeric value means 512, clamped to [16, cap]."""
+    """The engine's max_tokens: a missing or non-numeric value means 512, clamped to [1, cap]."""
     value = int(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else 0
-    return max(_MIN_TOKENS, min(value or _DEFAULT_TOKENS, cap))
+    return max(1, min(value or _DEFAULT_TOKENS, cap))
 
 
 def build_chat_request(

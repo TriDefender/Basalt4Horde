@@ -95,14 +95,15 @@ Content-Type:  application/json
 
 One pop = `POST /api/v2/generate/text/pop`. The body is assembled by exactly one function,
 `build_pop_body` in `basalt_worker/core/pop.py`, and only from the model card (never from
-engine facts directly) — `ValueError` if the card is not ready. Every key:
+engine facts directly) — `ValueError` if the card is not ready. The body contains these
+keys; `max_context_length` is omitted when engine context is unknown:
 
 ```jsonc
 {
   "name": "<worker name>",                  // settings.worker.name
   "models": ["<advertised model name>"],    // card field "models"
-  "max_length": 512,                        // card field, clamped 16..16384
-  "max_context_length": 4096,               // card field, clamped 80..262144
+  "max_length": 512,                        // configured card value 1..16384, or automatic default
+  "max_context_length": 4096,               // engine n_ctx exactly; omitted when unknown
   "threads": 1,                             // card field, clamped 1..50
   "prompt_jobs": true,                      // card field (user setting)
   "priority_usernames": [],                 // card field (user setting)
@@ -112,11 +113,18 @@ engine facts directly) — `ValueError` if the card is not ready. Every key:
   // the four keys below appear only when the card advertises chat_jobs:
   "chat_jobs": true,
   "chat_features": ["seed", "..."],         // card.features(), sorted
-  "chat_limits": {"max_context_length": ..., "max_length": ...},  // + "tools_max_temperature" when set
+  "chat_limits": {"max_context_length": ..., "max_length": ...},  // context key omitted when unknown
+                                                               // + "tools_max_temperature" when set
   "model_id": "<the advertised model name>",
   "image_transports": ["url", "base64", "messages_url"]  // only when the card advertises vision
 }
 ```
+
+`max_length` is never raised to 16: configured values from 1 through 16384 are advertised
+and used as the prompt/chat output cap. With no configured value, the default is half the
+engine context, floored and bounded to 1..16384; if context is unknown, 8192 is used only
+to derive that default (4096), not advertised as context. The checked-in pop schema declares
+these limit fields as integers without a protocol minimum.
 
 Notes:
 
