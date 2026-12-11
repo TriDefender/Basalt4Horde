@@ -81,7 +81,7 @@ def _fmt_reward(row: JobRow) -> str:
 
 def _fmt_age(started_at: float) -> str:
     """The ``#detail-age`` fact: how long ago the job started, on the monotonic clock."""
-    if started_at <= 0.0:
+    if started_at == 0.0:  # JobRow's unset value; demo history can predate the clock origin.
         return "—"
     seconds = max(0.0, time.monotonic() - started_at)
     if seconds < 60.0:
