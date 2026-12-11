@@ -1,33 +1,36 @@
 # BasaltWorker
 
-BasaltWorker is a local **text-only** bridge between a Basalt inference server and
-AI Horde. It requests text jobs, runs them through Basalt's chat or KoboldCpp-raw
-generation API, and submits results. The terminal UI is an operator view, not a
-remote Horde administration console.
+BasaltWorker sits on your machine and bridges a local Basalt server to AI Horde.
+It asks Horde for **text** jobs, runs them on Basalt, and sends the results back.
+The terminal UI is for operating this worker. It is not a Horde admin console.
 
-## Current scope
+It does not generate images, and it does not call image or interrogate endpoints.
 
-The worker runtime, job translation, model-card derivation, local Basalt config
-editing and text job lifecycle are implemented. The Engine pane reports observed
-health, model/status, serving slots, load progress and sanitized managed launch
-arguments. Managed mode offers launch/stop/restart; attached mode offers
-reachable HTTP controls such as model switch/load/unload/sleep/wake, but does not
-own or launch/stop the external process. Settings includes credential-validated
-first-run setup and editable runtime settings. Worker administration is
-local-worker-only: other worker records remain read-only.
+The wire identity is fixed: `BasaltWorker:0.7.0:jesdga95/basalt`. Do not change it
+to look like another bridge.
 
-Production Horde behavior, GPU execution, and the current deployed Horde
-validated-backend allowlist have not been verified. The worker's honest wire
-identity is fixed in source as `BasaltWorker:0.7.0:jesdga95/basalt`.
+Live Horde acceptance, GPU execution, and the current Horde validated-backend
+allowlist have not been checked from this repository. Treat a first live run as
+a trial, and follow the [30-minute runbook](docs/acceptance.md).
 
-## Requirements and setup
+## What you need
 
-- Python 3.11 or newer and `uv`
-- A Basalt server compatible with its OpenAI chat and KoboldCpp-raw APIs
-- An AI Horde API key for live work; never put a real key in this repository
+- Python 3.11 or newer, and [uv](https://docs.astral.sh/uv/)
+- A Basalt server that speaks its OpenAI chat API and its KoboldCpp-raw API
+- An AI Horde API key if you want live jobs. Never commit a real key.
+
+## Run from source
+
+From the project directory:
 
 ```sh
 uv sync
+uv run python -m basalt_worker
+```
+
+Useful checks:
+
+```sh
 uv run python -m basalt_worker --help
 uv run python -m basalt_worker --version
 uv run pytest -q
@@ -35,74 +38,53 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-From the repository root on Windows, build with PowerShell:
+The worker starts on its own once Basalt can serve and Horde answers. Stopping
+it in the UI is what keeps it stopped.
 
-```powershell
-uv sync --group dev
-$python = (uv run python -c "import sys; print(sys.executable)")
-.\scripts\build.ps1 -Python $python
-```
+If no Horde key is configured, the app opens Settings. Save any worker settings
+you have already edited, enter the key, then choose **Connect to Horde**. That
+checks the account at the Horde URL you selected before the key is saved. Use
+**Save settings** for connection and engine values.
 
-The script requires native Windows Python with PyInstaller installed, builds
-`dist\basalt-worker.exe`, then checks its version/help and isolated screenshot
-output. Optional `-Python`, `-Dist`, and `-Work` parameters select the Python
-executable and output/work directories.
+Use the Engine pane to see health, the loaded model, serving slots, load
+progress, and the launch arguments this app actually used (secrets stripped).
 
-Start the default build and verify its SHA-256 against `dist\build-receipt.json`:
+- **Managed mode** can launch, stop, and restart the Basalt process.
+- **Attached mode** only talks to a Basalt process you already started. It can
+  switch, load, unload, sleep, and wake a model. It cannot start or stop that
+  process.
 
-```powershell
-Get-FileHash .\dist\basalt-worker.exe -Algorithm SHA256
-& .\dist\basalt-worker.exe
-```
+Worker admin here is only for workers that belong to this key. Other workers
+on the account stay read-only.
 
-If you pass `-Dist`, the executable and its matching receipt are both in that directory.
+Paths, ports, the Horde URL, the worker name, and the Basalt binary are
+settings. They are not baked into the source tree. See
+[engine configuration](docs/engine-management.md).
 
-### Release builds
+## Where settings and keys live
 
-Run **Release** manually in GitHub Actions to test and build both native archives without
-publishing. Pushing a tag matching the project version (for example `v0.7.0`) runs the
-same checks and publishes the archives and `SHA256SUMS` only after both platforms pass.
-The Windows x64 ZIP contains `basalt-worker.exe`; the Linux x64 tarball contains
-`basalt-worker` and is built on Ubuntu 22.04 (glibc). Extract it and run `./basalt-worker`.
-Set the Basalt executable and model/config paths for the machine where the bridge runs.
+Settings and secrets are outside the repo, in the platform user-config
+directory: `settings.toml` and `secrets.toml`. Point
+`BASALT_WORKER_CONFIG_DIR` at another directory when you want an isolated copy.
 
-### Windows source run
+Supported secret names:
 
-Obtain the current project checkout, install [uv](https://docs.astral.sh/uv/),
-then from PowerShell in the project directory run:
+| Secret | File key | Environment override |
+|---|---|---|
+| Horde | `horde_api_key` | `HORDE_API_KEY` |
+| Basalt | `basalt_api_key` | `BASALT_API_KEY` |
 
-```powershell
-uv sync
-uv run python -m basalt_worker
-```
+An environment variable wins when it is set and not empty. A key you inherited
+in the shell beats a throwaway key in an isolated `secrets.toml`. `--config-dir`
+isolates files, not the environment. Clear those variables before a rehearsal.
 
-The worker starts once the local engine and Horde are ready. Use the Engine pane
-to inspect/manage the engine according to its mode, and Settings to configure
-connection and runtime values. With no resolved Horde key, the app opens
-Settings. Save any worker settings first, then enter the key and select
-**Connect to Horde**. Validation checks the
-account at the selected Horde URL before saving the credential and installing
-it in the current runtime. Then use **Save settings** to persist edited
-connection/engine settings.
+Basalt's key can be omitted when the local server does not require one. Do not
+commit either file, and do not paste their contents into issues or chats.
 
-## Configuration and credentials
+## Look at the UI without going online
 
-Settings and secrets live outside the repository in the platform user config
-directory (`settings.toml` and `secrets.toml`). `BASALT_WORKER_CONFIG_DIR`
-redirects this directory for isolated testing. The supported secret names are
-`horde_api_key` and `basalt_api_key`; `HORDE_API_KEY` and `BASALT_API_KEY`
-environment variables override the corresponding file values when set and
-non-empty. In particular, an inherited `HORDE_API_KEY` takes precedence over a
-throwaway key in an isolated `secrets.toml`. Clear inherited key variables
-before rehearsing; `--config-dir` isolates files, not environment variables.
-Do not commit either file or share its contents. Basalt's key may be absent for
-an unauthenticated local server.
-
-### Isolated offline rehearsal
-
-This exercises the demo UI and packaged screenshot path without starting the
-worker runtime or contacting the Horde. Use a fresh absolute directory and
-explicitly remove inherited credentials first.
+This uses demo data, writes screenshots, and exits. It does not start the
+worker, check a key, or contact Horde.
 
 ```powershell
 $env:BASALT_WORKER_CONFIG_DIR = Join-Path $env:TEMP "basalt-worker-rehearsal"
@@ -111,17 +93,49 @@ Remove-Item Env:BASALT_API_KEY -ErrorAction SilentlyContinue
 uv run python -m basalt_worker --config-dir $env:BASALT_WORKER_CONFIG_DIR --screenshot (Join-Path $env:TEMP "basalt-worker-shots")
 ```
 
-The CLI screenshot mode uses demo state and exits; it does not verify live
-credentials, native packaging, GPU inference, or Horde acceptance. For a live
-run, deliberately configure a real key only after reviewing the separate
-30-minute runbook.
+Use a fresh directory. This does not prove packaging, GPU inference, or that
+Horde will accept the worker.
 
-The Horde URL, worker name, engine mode/binary/URL/config and model directories
-are settings rather than machine-specific paths. Read
-[`docs/engine-management.md`](docs/engine-management.md) for mode-specific
-controls and limitations.
+## Build a local executable (Windows)
 
-## Documents
+From the repository root, in PowerShell. The interpreter must be native Windows
+Python, with PyInstaller available to that interpreter:
+
+```powershell
+uv sync --group dev
+$python = (uv run python -c "import sys; print(sys.executable)")
+.\scripts\build.ps1 -Python $python
+```
+
+That writes `dist\basalt-worker.exe`, then checks version, help, and an isolated
+screenshot run. `-Python`, `-Dist`, and `-Work` choose the interpreter and the
+output directories. If you pass `-Dist`, the executable and
+`build-receipt.json` are both in that directory.
+
+Check the hash, then start it:
+
+```powershell
+Get-FileHash .\dist\basalt-worker.exe -Algorithm SHA256
+& .\dist\basalt-worker.exe
+```
+
+Compare the hash with `dist\build-receipt.json`.
+
+## Release archives
+
+In GitHub Actions, run **Release** by hand to test and build both archives
+without publishing. A tag that matches the project version (for example
+`v0.7.0`) runs the same checks and publishes the archives plus `SHA256SUMS`
+only after both platforms pass.
+
+- Windows x64 ZIP: `basalt-worker.exe`
+- Linux x64 tarball: `basalt-worker`, built on Ubuntu 22.04 (glibc). Extract it
+  and run `./basalt-worker`.
+
+Set the Basalt executable and the model and config paths on the machine where
+the bridge runs.
+
+## More detail
 
 - [Architecture](docs/architecture.md)
 - [Horde text protocol and limitations](docs/horde-protocol.md)
@@ -131,12 +145,12 @@ controls and limitations.
 - [Pane implementation recipe](docs/pane-recipe.md)
 - [Frozen Horde Swagger snapshot](docs/horde-swagger.json)
 
-Refresh/check the API snapshot only when intentionally updating the contract:
+Refresh that snapshot only when you mean to update the contract. `--check`
+needs the network. Tests and the other local checks do not.
 
 ```sh
 uv run python scripts/fetch_swagger.py --help
 uv run python scripts/fetch_swagger.py --check
 ```
 
-`--check` requires network access; the tests and other checks are offline.
-See [NOTICE](NOTICE) for attribution and licensing notes.
+Licensing and attribution: [NOTICE](NOTICE).
