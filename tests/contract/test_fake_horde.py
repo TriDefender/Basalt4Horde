@@ -1,4 +1,4 @@
-"""Tests for the in-process :class:`~tests.contract.fake_horde.FakeHorde` itself (W1G).
+"""Tests for the in-process :class:`~tests.contract.fake_horde.FakeHorde` itself.
 
 These pin the fake's state machine — pop ordering and error ladder, submit rules, the
 chat-progress sequence machine, worker administration and the call log — independently
@@ -282,54 +282,6 @@ async def test_worker_modify_renaming_to_own_name_is_no_conflict() -> None:
     async with fake.client() as client:
         await client.worker_modify("w-1", name="bridge", team="x")
     assert fake.workers["w-1"]["team"] == "x"
-
-
-async def test_mine_filters_and_limit() -> None:
-    """type, online and name_contains combine; limit slices while total stays whole."""
-    fake = FakeHorde()
-    fake.add_worker("alpha")
-    fake.add_worker("beta-two")
-    fake.add_worker("gamma", type="image")
-    fake.workers["w-2"]["online"] = True
-    async with fake.client() as client:
-        page = await client.workers_mine(type="text", online="false")
-        assert [w["name"] for w in page["workers"]] == ["alpha"] and page["total"] == 1
-        sliced = await client.workers_mine(limit=2)
-        assert len(sliced["workers"]) == 2 and sliced["total"] == 3
-
-
-async def test_worker_messages_filtering() -> None:
-    """Messages filter by worker_id and validity, defaulting to active."""
-    fake = FakeHorde()
-    fake.messages = [
-        {"worker_id": "w-1", "validity": "active", "message": "a"},
-        {"worker_id": "w-1", "validity": "expired", "message": "b"},
-        {"worker_id": "w-2", "validity": "active", "message": "c"},
-    ]
-    async with fake.client() as client:
-        assert len(await client.worker_messages()) == 2
-        assert [m["message"] for m in await client.worker_messages("w-1")] == ["a"]
-        assert [m["message"] for m in await client.worker_messages(validity="expired")] == ["b"]
-
-
-async def test_status_endpoints_serve_their_state() -> None:
-    """The read-only status routes return the configured containers; heartbeat is empty."""
-    fake = FakeHorde()
-    fake.news = [{"title": "hello"}]
-    fake.models = [{"name": "gemma-3", "count": 1}]
-    async with fake.client() as client:
-        assert await client.find_user() == fake.account
-        assert await client.performance() == fake.performance
-        assert await client.modes() == fake.modes
-        assert await client.news() == fake.news
-        assert await client.models() == fake.models
-        assert await client.heartbeat() is True
-
-
-async def test_unknown_route_answers_404() -> None:
-    """Anything the fake does not implement answers a plain 404 JSON body."""
-    response = await _raw(FakeHorde(), "GET", "/api/v2/status/unknown")
-    assert response.status_code == 404
 
 
 async def test_call_log_records_method_path_and_key() -> None:

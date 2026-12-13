@@ -5,7 +5,7 @@ The pane is a view over ``UiState``: the state pill and reason line, the facts
 the horde's record of this worker, the moderator messages, and the controls
 (start, stop, maintenance on/off, edit info, delete). It acts only by posting
 messages; the shell confirms every destructive gesture (stop, maintenance on,
-delete) and never this pane (G15).
+delete) and never this pane.
 """
 
 from __future__ import annotations
@@ -325,8 +325,7 @@ class WorkerPane(Pane):
             self._rebuild_worker_rows(rows)
         else:
             for row in self.query_one("#all-workers-list", Vertical).children:
-                if isinstance(row, ClickableRow):
-                    row.set_selected(row.id == self._selected_worker_id)
+                row.set_selected(row.id == self._selected_worker_id)
         selected = next(
             (worker for worker, row_id in zip(workers, ids, strict=True) if row_id == self._selected_worker_id),
             None,
@@ -410,7 +409,7 @@ class WorkerPane(Pane):
     @staticmethod
     def _uptime_text(session: dict[str, Any]) -> str:
         """The session's uptime, formatted; a dash when the snapshot has none."""
-        value = session.get("uptime_s") if isinstance(session, dict) else None
+        value = session.get("uptime_s")
         if value is None or isinstance(value, bool) or not isinstance(value, int | float):
             return "—"
         return _format_uptime(float(value))
@@ -421,10 +420,10 @@ class WorkerPane(Pane):
         self.query_one("#record-title", Static).display = has_record
         self.query_one("#record-empty", Static).display = not has_record
         self.query_one("#record-fields", Vertical).display = has_record
-        if not has_record:
+        if record is None:
             return
         for widget_id, key, label in _RECORD_FIELDS:
-            value = record.get(key) if isinstance(record, dict) else None
+            value = record.get(key)
             shown = _RECORD_FORMATTERS[key](value) if key in _RECORD_FORMATTERS else _record_value(value)
             self.query_one(f"#{widget_id}", Static).update(escape(f"{label}  {shown}"))
 
@@ -434,7 +433,7 @@ class WorkerPane(Pane):
             return
         self._record_seen = True
         for selector, key in _INFO_FIELDS:
-            value = record.get(key) if isinstance(record, dict) else None
+            value = record.get(key)
             value = _team_name(value) if key == "team" else value
             if isinstance(value, str) and value:
                 self.query_one(selector, Input).value = value

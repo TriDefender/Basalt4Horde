@@ -1,9 +1,8 @@
 """The bridge's own chat guarantees: `tool_choice_enforced` and `structured_output_enforced`.
 
 The horde routes a job to a worker on trust alone, so the bridge enforces the two
-guarantees itself before submitting (plan §1.2.1 F8 decides the fault reason; the
-caller maps a violation to it). Both functions take the raw horde payload and the
-assembled reply message and are pure.
+guarantees itself before submitting (the caller maps any violation to its fault reason).
+Both functions take the raw horde payload and the assembled reply message and are pure.
 """
 
 from __future__ import annotations

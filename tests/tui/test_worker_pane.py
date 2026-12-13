@@ -1,15 +1,12 @@
 """Worker pane tests: every zone's message, the disabled rules, prefill-once, and the states.
 
 Everything runs the pane inside the real shell (``BridgeApp``) with a
-:class:`FakeSupervisor` (read-only reuse of the shell harness), no network (G8),
-no horde factory (the shell's ``horde_factory`` stays ``None``), and the demo store
-or purpose-built stores.
+:class:`FakeSupervisor` and the demo store or purpose-built stores.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 from textual.pilot import Pilot
@@ -28,8 +25,6 @@ from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, plain_text, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "panes"
 
 #: The info text the demo store's worker record carries.
 DEMO_RECORD_INFO = "Basalt engine, managed by BasaltWorker"
@@ -494,7 +489,7 @@ async def test_typing_reawakens_the_save_zone_and_clearing_puts_it_back_to_sleep
 
 
 # --------------------------------------------------------------------------- #
-# Layout and the screenshot
+# Layout
 # --------------------------------------------------------------------------- #
 
 
@@ -519,13 +514,3 @@ async def test_maintenance_hint_fits_the_input(size: tuple[int, int]) -> None:
         field = app.query_one("#maintenance-message", Input)
         assert field.placeholder == "Blank uses default message"
         assert field.size.width >= len(field.placeholder) + 2
-
-
-async def test_a_screenshot_of_the_demo_session_is_written() -> None:
-    """One SVG of the worker pane at 200×60 lands in tests/artifacts/panes/."""
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    app = worker_app(demo_store())
-    async with app.run_test(size=(200, 60)) as pilot:
-        await open_worker(app, pilot)
-        written = app.save_screenshot(filename="worker.svg", path=str(ARTIFACTS))
-        assert Path(written).is_file()

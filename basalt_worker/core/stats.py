@@ -1,8 +1,8 @@
-"""Session statistics folded from job events (plan §3.5): kudos, per-outcome counters, fault rate, kudos-per-minute series.
+"""Session statistics folded from job events: kudos, per-outcome counters, fault rate, kudos-per-minute series.
 
 Pure domain logic with no clock of its own: every method that depends on time takes the current ``time.monotonic()``
 value explicitly, so behaviour is deterministic and directly testable. The TUI reads :meth:`SessionStats.to_snapshot`
-and the fault guard (plan §3.5: > 50 % faults over the last 20 jobs) is :func:`should_alert_faults`.
+and the fault guard (> 50 % faults over the last 20 jobs) is :func:`should_alert_faults`.
 """
 
 from __future__ import annotations
@@ -65,13 +65,11 @@ class SessionStats:
         if event.kind not in _TERMINAL_KINDS:
             return None
         outcome = event.outcome
-        reason = str(outcome.fault_reason) if outcome is not None and outcome.fault_reason is not None else None
+        reason = outcome.fault_reason if outcome is not None else None
         kudos = outcome.reward if outcome is not None else None
         duration = outcome.duration_s if outcome is not None else 0.0
         if kudos is None:
             kudos = event.kudos
-        if isinstance(kudos, bool) or not isinstance(kudos, int | float):
-            kudos = None
         reward = float(kudos) if kudos is not None else None
         record = JobRecord(
             job_id=event.job_id,
@@ -164,12 +162,12 @@ def should_alert_faults(
     threshold: float = FAULT_RATE_THRESHOLD,
     min_jobs: int = FAULT_GUARD_MIN_JOBS,
 ) -> bool:
-    """Decide whether the fault guard should fire (plan §3.5).
+    """Decide whether the fault guard should fire.
 
     True only when at least ``min_jobs`` of the last ``window`` records are finished jobs AND the fault rate among
     them is strictly greater than ``threshold`` — exactly at the threshold is quiet.
     """
-    recent = [record for record in stats._last(window) if record.state in _TERMINAL_KINDS]
+    recent = stats._last(window)
     if len(recent) < min_jobs:
         return False
     faulted = sum(1 for record in recent if record.state == "faulted")

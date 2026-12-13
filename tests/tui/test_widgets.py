@@ -2,12 +2,10 @@
 
 Booting an app with ``CSS_PATH`` pointed at ``theme.tcss`` proves the sheet
 parses (a stylesheet error fails ``run_test``); every test therefore exercises
-the frozen token sheet as a side effect.
+the token sheet as a side effect.
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 from textual.app import App, ComposeResult
@@ -18,11 +16,9 @@ from textual.widget import Widget
 from basalt_worker.tui.messages import AlertDismiss, BridgeMessage, PaneOpen
 from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill, Sparkline, StatusCard
 
-ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts"
-
 
 class Gallery(App[None]):
-    """Sample app loading the frozen token sheet, with one of each shared widget."""
+    """Sample app loading the token sheet, with one of each shared widget."""
 
     AUTO_FOCUS = "*"
     CSS_PATH = "../../basalt_worker/tui/theme.tcss"
@@ -425,22 +421,3 @@ async def test_sheet_gives_hot_zone_rest_and_focus_borders() -> None:
         focused = zone.styles.border
         assert focused.top[0] == "heavy"
         assert focused.top[1] != rest.top[1], "the focus border must be highlighted"
-
-
-# --------------------------------------------------------------------------- #
-# Gallery screenshot
-# --------------------------------------------------------------------------- #
-
-
-async def test_gallery_screenshot_is_written() -> None:
-    """The gallery screenshot lands in tests/artifacts/widgets.svg."""
-    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    app = Gallery()
-    async with app.run_test(size=(80, 24)) as pilot:
-        app.query_one("#zone", HotZone).focus()
-        await pilot.pause()
-        written = app.save_screenshot(filename="widgets.svg", path=str(ARTIFACTS_DIR))
-        assert Path(written) == ARTIFACTS_DIR / "widgets.svg"
-        svg = ARTIFACTS_DIR / "widgets.svg"
-        assert svg.is_file()
-        assert svg.read_text(encoding="utf-8").lstrip().startswith("<")

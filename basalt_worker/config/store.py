@@ -1,6 +1,6 @@
 """TOML persistence for settings and secrets.
 
-Settings and secrets are separate files (plan D10); writes are atomic and secrets are
+Settings and secrets are separate files; writes are atomic and secrets are
 chmod 0600 on POSIX and masked in any string form, so a key can never leak through repr.
 """
 
@@ -46,7 +46,7 @@ class SettingsError(Exception):
 
 @dataclass(frozen=True)
 class Secrets:
-    """The two API keys the worker needs; never log or repr them unmasked (plan G2/D10)."""
+    """The two API keys the worker needs; never log or repr them unmasked."""
 
     horde_api_key: str | None = None
     basalt_api_key: str | None = None
@@ -129,7 +129,11 @@ def save_secrets(secrets: Secrets, directory: Path | None = None) -> Path:
     """Write ``secrets`` to ``secrets.toml`` atomically; POSIX gets owner-only mode 0600."""
     directory = paths.config_dir() if directory is None else directory
     path = paths.secrets_path(directory)
-    data = {key: value for key in _SECRET_KEYS if (value := getattr(secrets, key)) is not None}
+    data = {
+        key: value
+        for key, value in (("horde_api_key", secrets.horde_api_key), ("basalt_api_key", secrets.basalt_api_key))
+        if value is not None
+    }
     return _atomic_write(path, tomli_w.dumps(data), private=True)
 
 
@@ -176,7 +180,7 @@ def _reject_unknown_setting_keys(data: dict, path: Path) -> None:
 
 
 def _unknown_key_error(key_path: str, key: str, path: Path) -> SettingsError:
-    """Build the rejection message; identity and key fields get an explanatory hint (G2/G3)."""
+    """Build the rejection message; identity and key fields get an explanatory hint."""
     lowered = key.lower()
     hint = ""
     if "bridge_agent" in lowered:
@@ -194,7 +198,7 @@ def _validation_error(exc: ValidationError, path: Path) -> SettingsError:
 
 
 def _strip_none(value: object) -> object:
-    """Recursively drop ``None`` values, which tomli-w cannot serialise (G14)."""
+    """Recursively drop ``None`` values, which tomli-w cannot serialise."""
     if isinstance(value, dict):
         return {key: _strip_none(item) for key, item in value.items() if item is not None}
     if isinstance(value, list):
@@ -206,7 +210,7 @@ def _atomic_write(path: Path, content: str, *, private: bool = False) -> Path:
     """Write ``content`` to ``path`` via a temp file in the same directory, fsync, then replace.
 
     ``os.replace`` is atomic, so a crash mid-write can never truncate the file. ``private``
-    restricts the file to the owner on POSIX (plan D10).
+    restricts the file to the owner on POSIX.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")

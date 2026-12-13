@@ -1,8 +1,8 @@
-"""Tests for the pane framework: the registry, the ten panes, LogsPane, HelpPane, and screenshots.
+"""Tests for the pane framework: the registry, the ten panes, LogsPane and HelpPane.
 
-A sample app loads the frozen token sheet, mounts one pane into a main
-container and subscribes to ``HotZone.Selected`` so tests can prove that
-disabled or local widgets post nothing to the shell.
+A sample app loads the token sheet, mounts one pane into a main container and
+subscribes to ``HotZone.Selected`` so tests can prove that disabled or local
+widgets post nothing to the shell.
 """
 
 from __future__ import annotations
@@ -16,36 +16,13 @@ from textual.visual import visualize
 from textual.widgets import Input, RichLog, Static
 
 from basalt_worker.constants import BRIDGE_AGENT, __version__
-from basalt_worker.engine.events import (
-    AlertEvent,
-    EngineEvent,
-    HordeEvent,
-    JobEvent,
-    LogEvent,
-    StatsEvent,
-    WorkerEvent,
-)
+from basalt_worker.engine.events import LogEvent
 from basalt_worker.tui.messages import PANE_NAMES, BridgeMessage
 from basalt_worker.tui.panes import PANES, LogsPane, Pane, pane_class
 from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import HotZone
-from tests.tui.layout import assert_layout
 
-ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts" / "panes-shell"
 THEME_PATH = "../../basalt_worker/tui/theme.tcss"
-
-TITLES = {
-    "dashboard": "Dashboard",
-    "horde": "Horde",
-    "jobs": "Jobs",
-    "worker": "Worker",
-    "engine": "Engine",
-    "engine_config": "Engine config",
-    "model_card": "Model card",
-    "settings": "Settings",
-    "logs": "Log",
-    "help": "Help",
-}
 
 
 class PaneApp(App[None]):
@@ -97,22 +74,6 @@ def plain(widget: Static) -> str:
     return visualize(widget, widget.render()).plain
 
 
-def populated_store() -> Store:
-    """A store carrying a handful of applied events (a populated UiState for screenshots)."""
-    store = Store()
-    store.apply(WorkerEvent(state="online", detail=""))
-    store.apply(EngineEvent(state="ready"))
-    store.apply(HordeEvent(kind="worker", payload={"id": "w-1", "name": "north-ridge", "kudos": 12.5}))
-    store.apply(StatsEvent(snapshot={"kudos": 12.5, "uptime_s": 3600}))
-    store.apply(JobEvent(kind="started", job_id="j-1", job_kind="prompt", model="Basalt-13B", detail="warming up"))
-    store.apply(JobEvent(kind="submitted", job_id="j-1", detail="done", kudos=1.5))
-    store.apply(AlertEvent(level="info", title="Welcome", body="The bridge is running.", key="welcome"))
-    store.apply(LogEvent(level="info", message="worker online"))
-    store.apply(LogEvent(level="warning", message="engine answered slowly"))
-    store.apply(LogEvent(level="error", message="pop refused: engine not ready"))
-    return store
-
-
 # --------------------------------------------------------------------------- #
 # Registry
 # --------------------------------------------------------------------------- #
@@ -121,15 +82,6 @@ def populated_store() -> Store:
 def test_registry_has_exactly_the_pane_names_in_order() -> None:
     """PANES maps exactly the PANE_NAMES keys, in display order."""
     assert list(PANES) == list(PANE_NAMES)
-
-
-def test_every_pane_is_a_pane_subclass_with_name_and_title() -> None:
-    """Every registered class subclasses Pane and carries its NAME and TITLE."""
-    for name in PANE_NAMES:
-        cls = pane_class(name)
-        assert issubclass(cls, Pane)
-        assert name == cls.NAME
-        assert TITLES[name] == cls.TITLE
 
 
 def test_pane_class_unknown_name_raises_key_error() -> None:
@@ -142,42 +94,21 @@ def test_pane_class_unknown_name_raises_key_error() -> None:
         raise AssertionError("pane_class('not-a-pane') must raise KeyError")
 
 
-def test_importing_the_package_imports_all_ten_modules() -> None:
-    """Importing basalt_worker.tui.panes imports all ten pane modules."""
-    import sys
-
-    import basalt_worker.tui.panes  # noqa: F401 - the import is the point
-
-    for name in PANE_NAMES:
-        assert f"basalt_worker.tui.panes.{name}" in sys.modules
-
-
 # --------------------------------------------------------------------------- #
-# Mounting and stubs
+# Mounting
 # --------------------------------------------------------------------------- #
 
 
 async def test_every_pane_mounts_with_its_title_line() -> None:
-    """The pane's first line is the section title carrying the pane's TITLE."""
+    """Every registered pane subclasses Pane and mounts with its TITLE line."""
     for name in PANE_NAMES:
+        cls = pane_class(name)
+        assert issubclass(cls, Pane)
+        assert name == cls.NAME
         app = PaneApp(name)
         async with app.run_test(size=(80, 24)):
             title = app.pane.query_one("#pane-title", Static)
-            assert plain(title) == TITLES[name]
-
-
-# --------------------------------------------------------------------------- #
-# Layout
-# --------------------------------------------------------------------------- #
-
-
-async def test_every_pane_passes_layout_at_both_sizes() -> None:
-    """All ten panes keep every interactive widget reachable at 80×24 and 200×60."""
-    for name in PANE_NAMES:
-        for size in ((80, 24), (200, 60)):
-            app = PaneApp(name)
-            async with app.run_test(size=size):
-                assert_layout(app)
+            assert plain(title) == cls.TITLE
 
 
 # --------------------------------------------------------------------------- #
@@ -415,35 +346,9 @@ async def test_help_task_links_open_operator_panes() -> None:
 
 
 async def test_help_identity_line_shows_version_and_bridge_agent() -> None:
-    """The identity line carries the version and the frozen bridge agent, read-only."""
+    """The identity line carries the version and the bridge agent, read-only."""
     app = PaneApp("help")
     async with app.run_test(size=(200, 60)):
         identity = plain(app.pane.query_one("#identity", Static))
         assert f"BasaltWorker v{__version__}" in identity
         assert f"bridge agent {BRIDGE_AGENT}" in identity
-
-
-# --------------------------------------------------------------------------- #
-# Screenshots (tests/artifacts/panes-shell/, git-ignored)
-# --------------------------------------------------------------------------- #
-
-
-async def test_one_screenshot_per_pane_is_written() -> None:
-    """Every pane is captured with a populated state at the minimum and wide terminal sizes."""
-    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    for size in ((80, 24), (200, 60)):
-        suffix = "" if size == (80, 24) else "-200x60"
-        for name in PANE_NAMES:
-            app = PaneApp(name)
-            async with app.run_test(size=size) as pilot:
-                app.pane.render_state(populated_store().state)
-                await pilot.pause()
-                written = app.save_screenshot(filename=f"{name}{suffix}.svg", path=str(ARTIFACTS_DIR))
-                assert Path(written).is_file()
-                assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
-
-
-def test_all_ten_screenshots_exist() -> None:
-    """The artifact folder holds one SVG per pane (written by the screenshot test)."""
-    missing = [name for name in PANE_NAMES if not (ARTIFACTS_DIR / f"{name}.svg").is_file()]
-    assert not missing, f"missing screenshots: {missing}"

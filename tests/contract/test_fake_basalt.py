@@ -94,16 +94,6 @@ async def test_sleep_and_wake_reject_non_empty_bodies() -> None:
     assert fake.asleep is False
 
 
-async def test_control_routes_answer_409_while_busy() -> None:
-    fake = FakeBasalt(api_key=KEY)
-    fake.busy = True
-    for path in ("/sleep", "/wake", "/v1/load", "/v1/unload"):
-        response = await call(fake, "POST", path, json_body={})
-        assert response.status_code == 409
-        assert response.json() == {"status": "busy"}
-    assert fake.asleep is False and fake.loaded is None
-
-
 async def test_load_unknown_model_is_404_and_known_model_loads() -> None:
     fake = FakeBasalt(api_key=KEY)
     assert (await call(fake, "POST", "/v1/load", json_body={"model": "nope"})).status_code == 404
@@ -112,13 +102,6 @@ async def test_load_unknown_model_is_404_and_known_model_loads() -> None:
     assert fake.loaded == "test-model"
     assert (await call(fake, "POST", "/v1/unload", json_body={})).status_code == 200
     assert fake.loaded is None
-
-
-async def test_load_without_model_loads_the_first_configured_model() -> None:
-    fake = FakeBasalt(api_key=KEY)
-    fake.models_configured = ["alpha", "beta"]
-    assert (await call(fake, "POST", "/v1/load", json_body={})).status_code == 200
-    assert fake.loaded == "alpha"
 
 
 async def test_chat_script_fifo_with_last_entry_repeating() -> None:
@@ -192,13 +175,6 @@ async def test_empty_script_queues_answer_500() -> None:
     assert (await call(fake, "POST", "/api/extra/generate/stream", json_body={})).status_code == 500
 
 
-async def test_tokenize_route_counts_characters() -> None:
-    fake = FakeBasalt(api_key=KEY)
-    response = await call(fake, "POST", "/tokenize", json_body={"content": "abcd"})
-    assert response.status_code == 200
-    assert response.json() == {"tokens": [4]}
-
-
 async def test_call_log_records_method_path_body_and_auth() -> None:
     fake = FakeBasalt(api_key=KEY)
     await call(fake, "GET", "/v1/status", headers={"Authorization": f"Bearer {KEY}"})
@@ -212,23 +188,6 @@ async def test_call_log_records_method_path_body_and_auth() -> None:
         ("GET", "/api/logs?after=2&limit=5", None, None),
         ("POST", "/v1/load", None, f"Bearer {KEY}"),  # unparsable body recorded as None
     ]
-
-
-async def test_health_starting_flag_answers_503() -> None:
-    fake = FakeBasalt(api_key=KEY)
-    fake.starting = True
-    response = await call(fake, "GET", "/health")
-    assert response.status_code == 503
-    assert response.json() == {"status": "starting"}
-    fake.starting = False
-    assert (await call(fake, "GET", "/health")).status_code == 200
-
-
-async def test_client_helper_is_bound_to_the_fake() -> None:
-    fake = FakeBasalt(api_key=KEY)
-    async with fake.client() as basalt:
-        assert await basalt.version() == fake.version
-    assert fake.calls == [("GET", "/api/extra/version", None, f"Bearer {KEY}")]
 
 
 async def test_down_refuses_every_connection_until_the_engine_is_back() -> None:

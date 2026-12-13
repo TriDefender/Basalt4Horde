@@ -61,7 +61,7 @@ class HelpPane(Pane):
         return "\n".join(escape(row) for row in rows)
 
     def _identity_text(self) -> str:
-        """The identity line: version and bridge agent from the frozen constants, plus the caveat."""
+        """The identity line: version and bridge agent."""
         return escape(f"BasaltWorker v{__version__} · bridge agent {BRIDGE_AGENT}")
 
     def render_state(self, state: UiState) -> None:

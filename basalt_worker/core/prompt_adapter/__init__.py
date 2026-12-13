@@ -1,5 +1,5 @@
-"""Instruct-format adaptation with re-derived adapter tables (plan D9): format detection, turn
-splitting, re-rendering in the served model's format, and the thinking budget."""
+"""Instruct-format adaptation: format detection, turn splitting, re-rendering in the
+served model's format, and the thinking budget."""
 
 from __future__ import annotations
 

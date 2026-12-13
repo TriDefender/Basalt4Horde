@@ -2,7 +2,7 @@
 
 What this worker earned, the owner account, the workers on this key, why pops were
 skipped, and whether the horde is in a mode that stops this worker getting jobs.
-Horde-wide load (queue size, worker counts, tokens per minute) is not shown (G21).
+Horde-wide load (queue size, worker counts, tokens per minute) is not shown.
 
 Everything shown is read from the handed-over :class:`~basalt_worker.tui.store.UiState`.
 Field names follow ``docs/horde-swagger.json`` (``UserDetails``, ``WorkerDetails``,
@@ -333,7 +333,7 @@ class HordePane(Pane):
 
     def _render_kudos(self, state: UiState) -> None:
         """The session's kudos figures and the per-minute sparkline."""
-        session = state.session if isinstance(state.session, dict) else {}
+        session = state.session
         reward = next((row.reward for row in reversed(state.jobs) if row.reward is not None), None)
         figures = (
             ("#kudos-earned", "earned this session", _number(session.get("kudos_total"))),
@@ -537,15 +537,14 @@ class HordePane(Pane):
     def _apply_selection(self) -> None:
         """Carry the ``selected`` highlight on the selected worker row only."""
         for row in self.query_one("#workers-list", Vertical).children:
-            if isinstance(row, ClickableRow):
-                row.set_selected(row.id == self._selected_worker_id)
+            row.set_selected(row.id == self._selected_worker_id)
 
     # --- horde ----------------------------------------------------------------------
 
     def _render_horde(self, state: UiState) -> None:
         """Whether the horde is in a mode that stops this worker, and the two newest news lines.
 
-        Horde-wide load is deliberately not rendered (G21): this pane monitors this worker.
+        Horde-wide load is deliberately not rendered: this pane monitors this worker.
         """
         modes = state.modes if isinstance(state.modes, dict) else None
         blocking = False
@@ -566,7 +565,7 @@ class HordePane(Pane):
 
     def _render_skipped(self, state: UiState) -> None:
         """One line per skip counter, count descending, then by name."""
-        skipped = state.skipped if isinstance(state.skipped, dict) else {}
+        skipped = state.skipped
         self.query_one("#skipped-empty", Static).display = not skipped
         entries = sorted(skipped.items(), key=_skip_sort_key)
         signature = tuple(entries)
@@ -609,7 +608,6 @@ class HordePane(Pane):
 
 
 def _skip_sort_key(entry: tuple[str, int]) -> tuple[int, str]:
-    """Count descending, then by name; a non-number count sorts as zero."""
+    """Count descending, then by name."""
     reason, count = entry
-    order = -count if isinstance(count, int | float) and not isinstance(count, bool) else 0
-    return (order, str(reason))
+    return (-count, str(reason))

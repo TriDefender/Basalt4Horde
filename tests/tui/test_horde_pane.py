@@ -4,7 +4,6 @@ horde state, and the skipped-reason lines — driven inside the real shell.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -21,8 +20,6 @@ from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import ClickableRow, Pill, Sparkline
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, plain_text, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "panes"
 
 WORKER_ONE: dict[str, Any] = {
     "id": "w-1",
@@ -539,7 +536,7 @@ async def test_the_news_shows_the_two_newest_entries() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Layout and the screenshot
+# Layout
 # --------------------------------------------------------------------------- #
 
 
@@ -552,15 +549,3 @@ async def test_the_layout_holds_at_both_sizes_with_the_demo_and_an_empty_store()
                 await open_horde(app, pilot)
                 await settle(pilot, app)
                 assert_layout(app)
-
-
-async def test_one_screenshot_at_200x60_with_the_demo_store() -> None:
-    """The populated pane at 200×60 lands in tests/artifacts/panes/horde.svg."""
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    app = build_app()
-    async with app.run_test(size=(200, 60)) as pilot:
-        await open_horde(app, pilot)
-        await settle(pilot, app)
-        written = app.save_screenshot(filename="horde.svg", path=str(ARTIFACTS))
-        assert Path(written).is_file()
-        assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")

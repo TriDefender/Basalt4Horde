@@ -23,9 +23,11 @@ from basalt_worker.tui.widgets import ClickableRow, HotZone
 __all__ = ["EngineConfigPane"]
 
 _BOOLEAN_CHOICES = {"default": None, "on": True, "off": False}
+#: Grammar takes explicit choices only: a config without the key shows no selection and stays absent.
+_ON_OFF_CHOICES = {"on": True, "off": False}
 _CHOICES = {
     "kv-pool": _BOOLEAN_CHOICES,
-    "grammar": _BOOLEAN_CHOICES,
+    "grammar": _ON_OFF_CHOICES,
     "more-samplers": {"on": "on", "off": "off"},
     "vision": {"default": None, "off": "off", "dynamic": "dynamic", "cpu": "cpu", "gpu": 0},
 }
@@ -289,7 +291,7 @@ class EngineConfigPane(Pane):
     def _apply_restart(self) -> None:
         """Persist edited JSON before asking the shell to confirm a managed restart.
 
-        The frozen shell handles config saves and restart confirmation as separate
+        The shell handles config saves and restart confirmation as separate
         messages. Observe the existing ``open_config.loaded_hash`` success signal
         between them so validation, conflict, and write failures cannot restart.
         """
@@ -503,7 +505,7 @@ _FORM_FIELDS = (
     ("max-context", "Max context"),
     ("kv-pool", "KV pool"),
     ("more-samplers", "More samplers"),
-    ("grammar", "Grammar"),
+    ("grammar", "Accept GBNF constraints"),
     ("gpu", "GPU"),
     ("gpu-mode", "GPU mode"),
     ("reasoning-effort", "Reasoning effort"),

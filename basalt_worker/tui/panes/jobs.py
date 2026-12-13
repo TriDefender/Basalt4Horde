@@ -5,7 +5,7 @@ metadata only). Its two controls are the local filter (All → Running → Finis
 privacy toggle, which posts :class:`~basalt_worker.tui.messages.PrivacyToggle` and lets the shell
 flip the flag.
 
-Privacy (G11): what a job was given is read through exactly one door —
+Privacy: what a job was given is read through exactly one door —
 ``await self.app.job_text(job_id)`` — and only while ``state.privacy_show_prompts`` is on. While
 the toggle is off the pane fetches nothing at all: the fetch worker is started only from the
 on-branch of :meth:`render_state`. The fetched text is written straight into the ``#job-text``
@@ -93,7 +93,7 @@ def _fmt_age(started_at: float) -> str:
 
 def _fmt_usage(usage: Mapping[str, Any] | None) -> str:
     """The ``#detail-usage`` fact: prompt and completion tokens, ``—`` for what is missing."""
-    if not isinstance(usage, Mapping):
+    if not usage:
         return "—"
     prompt = usage.get("prompt_tokens")
     completion = usage.get("completion_tokens")
@@ -114,9 +114,9 @@ def _fmt_finish(outcome: Outcome | None) -> str:
     """
     if outcome is None:
         return "—"
-    if isinstance(outcome.usage, Mapping) and outcome.usage.get("finish_reason") is not None:
+    if outcome.usage.get("finish_reason") is not None:
         return str(outcome.usage["finish_reason"])
-    if isinstance(outcome.submit_body, Mapping) and outcome.submit_body.get("finish_reason") is not None:
+    if outcome.submit_body is not None and outcome.submit_body.get("finish_reason") is not None:
         return str(outcome.submit_body["finish_reason"])
     return "—"
 
@@ -124,11 +124,9 @@ def _fmt_finish(outcome: Outcome | None) -> str:
 def _fmt_prep(prep: Mapping[str, Any] | None) -> str:
     """The ``#detail-prep`` fact: what the runners recorded while preparing the request.
 
-    The prompt runner (``engine/job_prompt.py``) fills ``action`` (``plain`` | ``kept`` |
-    ``adapted`` | ``prefilled``), ``source`` (the detected adapter table's name or ``None``),
-    ``thinking`` (``off`` | ``budget`` | ``unrestricted``) and ``budget_from`` (where the
-    budget came from). The chat runner (``engine/job_chat.py``) fills nothing. Any other key
-    a later runner adds is shown as ``key=value``; empty ``prep`` shows ``—``.
+    The prompt runner (``engine/job_prompt.py``) fills ``action`` (``engine`` | ``passthrough``),
+    ``source`` (the detected adapter table's name or ``None``), ``thinking`` (``off`` | ``budget``
+    | ``unrestricted``) and ``budget_from``. Empty ``prep`` shows ``—``.
     """
     if not prep:
         return "—"

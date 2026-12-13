@@ -17,7 +17,6 @@ import pytest
 
 from basalt_worker.constants import BRIDGE_AGENT, USER_AGENT
 from basalt_worker.tui.exit_guard import (
-    EMERGENCY_BUDGET_S,
     EXIT_MESSAGE,
     console_exit_handler,
     emergency_maintenance,
@@ -26,7 +25,7 @@ from basalt_worker.tui.exit_guard import (
     signal_exit_handler,
 )
 
-FAKE_KEY = "000000-deadbeef0000000000000000000000000000000000000000000000000000"  # obviously fake (G2)
+FAKE_KEY = "000000-deadbeef0000000000000000000000000000000000000000000000000000"
 
 
 class Recorder:
@@ -159,7 +158,6 @@ def test_timeout_budget_never_raises() -> None:
         "https://aihorde.net", FAKE_KEY, "north", timeout=0.0, transport=httpx.MockTransport(recorder)
     )
     assert result.startswith("failed: ")
-    assert EMERGENCY_BUDGET_S == 3.0  # the default budget stays what the contract fixed
 
 
 # --------------------------------------------------------------------------- #

@@ -1,10 +1,8 @@
 """A deterministic :class:`~basalt_worker.tui.store.Store` for screenshots and pane tests.
 
-The demo session is fixed by construction: no randomness and no prompt or reply text
-(G11) — the job rows and the statistics are metadata only. It is also *true to the
-interfaces it shows*: the horde payloads carry the field names of
-``docs/horde-swagger.json``, and the job outcomes carry what the two runners really
-record. A pane that reads a key the real horde never sends has nothing to find here.
+The demo session is fixed by construction: no randomness and no prompt or reply text —
+the job rows and the statistics are metadata only. The horde payloads carry the field names
+of ``docs/horde-swagger.json``, and the job outcomes carry what the two runners record.
 
 The store describes a healthy managed session two hours old: the engine ready with a
 loaded model, the worker online and known to the horde, a ready card, four jobs (a
@@ -115,7 +113,7 @@ _DEMO_SPARE_WORKER: dict = {
 
 
 def _demo_outcomes() -> dict[str, Outcome]:
-    """The three finished jobs' outcomes, carrying what the runners really record (no text, G11)."""
+    """The three finished jobs' outcomes, carrying metadata only."""
     return {
         "job-prompt-1": Outcome(
             state="submitted",

@@ -156,8 +156,6 @@ def _whole(value: Any) -> bool:
 
 def _drop(request: dict[str, Any], key: str, why: str, notes: list[str]) -> None:
     """Remove one field the engine would refuse, and say so."""
-    if key not in request:
-        return
     notes.append(f"{key}={request.pop(key)} ({why})")
 
 

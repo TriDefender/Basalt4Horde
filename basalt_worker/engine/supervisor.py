@@ -1,4 +1,4 @@
-"""The worker supervisor (plan §3.5 W3): the state machine, the horde actions, the pop loop with
+"""The worker supervisor: the state machine, the horde actions, the pop loop with
 its runners, the model card, the session statistics and the exit path.
 
 The supervisor is what the horde sees. It owns the ``Pool`` (one pop per poll interval, up to
@@ -12,7 +12,7 @@ stubs and the three are composed at the end.
 Timing contract: every deadline and idle measurement goes through the injected ``clock``
 (``time.monotonic`` by default) — the injected clock must stay comparable with the one the job
 runners use internally (also ``time.monotonic``), or job deadlines would not line up. Events and
-logs carry ids, counters and states, never prompt or reply text (G11); an arbitrary exception is
+logs carry ids, counters and states, never prompt or reply text; an arbitrary exception is
 logged by its type name only.
 """
 
@@ -55,11 +55,11 @@ if TYPE_CHECKING:
 #: JobEvent kinds that finish a job; the statistics fold exactly these.
 _TERMINAL_JOB_KINDS = frozenset({"submitted", "faulted", "cancelled", "abandoned"})
 
-#: Pop-failure back-off: one second the first time, then doubled, capped at one minute (plan §3.5).
+#: Pop-failure back-off: one second the first time, then doubled, capped at one minute.
 _BACKOFF_START_S = 1.0
 _BACKOFF_MAX_S = 60.0
 
-#: Idle alert: online for ten minutes without a single job (plan §3.5).
+#: Idle alert: online for ten minutes without a single job.
 _IDLE_ALERT_S = 600.0
 _IDLE_TOP_REASONS = 3
 
@@ -439,9 +439,8 @@ class WorkerSupervisor:
 
     async def install_horde_key(self, api_key: str) -> None:
         """Enable a newly configured worker and honor the armed launch policy."""
-        was_configured = bool(self._horde_key)
         self._horde_key = api_key
-        if not was_configured and self._state == "unconfigured":
+        if self._state == "unconfigured":
             await self._set("stopped", "horde credentials installed")
             self._take_resume_task()
 
@@ -538,7 +537,7 @@ class WorkerSupervisor:
         finally:
             await self._refresh_advertisement()  # a sampler refusal may have flipped more_samplers
 
-    # -- Pop failures (rule D) ---------------------------------------------------------------------
+    # -- Pop failures ------------------------------------------------------------------------------
 
     async def _on_pop_error(self, exc: HordeError) -> None:
         """Classify one failed pop: back-off for transient failures, a state and an alert otherwise."""
@@ -588,12 +587,12 @@ class WorkerSupervisor:
         self._stop_pool()
 
     def _stop_pool(self) -> None:
-        """Ask the pop loop to stop: running jobs finish, no new pop (rule D)."""
+        """Ask the pop loop to stop: running jobs finish, no new pop."""
         if self._pool is not None:
             self._pool.request_stop()
 
     def _on_loop_done(self, task: asyncio.Task[None]) -> None:
-        """Done-callback of the pool's loop task: an unexpected end while online is an error (rule F)."""
+        """Done-callback of the pool's loop task: an unexpected end while online is an error."""
         if task.cancelled() or self._state != "online":
             return
         exc = task.exception()
@@ -602,7 +601,7 @@ class WorkerSupervisor:
         self._spawn(self._pop_loop_failed(exc))
 
     async def _pop_loop_failed(self, exc: BaseException) -> None:
-        """Move to ``error`` with the exception's type name (never its message, G11) and alert."""
+        """Move to ``error`` with the exception's type name (never its message) and alert."""
         detail = type(exc).__name__
         if self._state != "online":
             return
@@ -612,7 +611,7 @@ class WorkerSupervisor:
         )
 
     def _on_pool_error(self, exc: BaseException) -> None:
-        """The pool's error handler: log the type name (plus status/rc where they exist), G11."""
+        """The pool's error handler: log the type name (plus status/rc where they exist)."""
         detail = type(exc).__name__
         if isinstance(exc, HordeError):
             detail = f"{detail} (status {exc.status}, rc {exc.rc})"
@@ -620,7 +619,7 @@ class WorkerSupervisor:
             detail = f"{detail} (status {exc.status}, kind {exc.kind})"
         self._spawn(self._bus.publish(LogEvent(level="error", message=detail)))
 
-    # -- Idle alert (rule E) -----------------------------------------------------------------------
+    # -- Idle alert --------------------------------------------------------------------------------
 
     async def _check_idle(self) -> None:
         """One warning when online for ten minutes of clock without a single job; reset by the next."""
@@ -641,7 +640,7 @@ class WorkerSupervisor:
             )
         )
 
-    # -- The advertisement (rule C) -----------------------------------------------------------------
+    # -- The advertisement --------------------------------------------------------------------------
 
     async def _refresh_advertisement(self) -> None:
         """Rebuild the card when an input changed and republish the card event when anything moved.
@@ -666,7 +665,7 @@ class WorkerSupervisor:
             )
             self._adv = adv
             self.card = adv.card
-            self.pop_body = dict(adv.pop_body) if adv.ready else {}
+            self.pop_body = adv.pop_body if adv.ready else {}
             capabilities.CAPABILITIES = adv.capabilities
         if self._adv is None:
             return
@@ -677,7 +676,7 @@ class WorkerSupervisor:
             self._card_key = key
             await self._bus.publish(CardEvent(card=self.card, pop_body=self._adv.pop_body, ready=ready, reason=reason))
 
-    # -- The bus handler (rule F) --------------------------------------------------------------------
+    # -- The bus handler ----------------------------------------------------------------------------
 
     async def _on_bus_event(self, event: Event) -> None:
         """Fold terminal jobs into the statistics, keep the card fresh, guard faults and vision.
@@ -779,7 +778,7 @@ class WorkerSupervisor:
         self._resume_when_ready = True
         await self._set(self._state, f"waiting to start by itself: {reason}")
 
-    # -- State changes (rule: one async _set) ----------------------------------------------------------
+    # -- State changes ---------------------------------------------------------------------------------
 
     async def _set(self, state: str, detail: str = "") -> None:
         """Store the state, publish the WorkerEvent and the readable log line, refresh the card."""
@@ -894,7 +893,7 @@ class WorkerSupervisor:
             )
         )
 
-    # -- Exit (rule I) -----------------------------------------------------------------------------------
+    # -- Exit --------------------------------------------------------------------------------------------
 
     async def _shutdown(self) -> None:
         """The exit path: stop (settings' defaults, exit drain timeout), drop leftovers, release, log.
@@ -908,8 +907,7 @@ class WorkerSupervisor:
             loop_task = self._loop_task
             if loop_task is not None and not loop_task.done():
                 loop_task.cancel()
-                with suppress(Exception, asyncio.CancelledError):
-                    await loop_task
+                await loop_task
         with suppress(Exception):
             if self._lock is not None:
                 self._lock.release()

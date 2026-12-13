@@ -28,12 +28,9 @@ table filenames are:
 - `Mistral-NonTekken.json`, `Mistral-Tekken.json`, `OpenAI-Harmony.json`,
   `Phi-3.json`, `RWKV-World.json`, `Seed-OSS.json`
 
-These names identify associated families; they do not claim that a vendor
-authored, published, endorsed, or licensed these BasaltWorker tables.
+These names identify associated families and do not imply vendor endorsement
+or affiliation.
 
-Other bundled names denote formats or dialects rather than a traceable vendor
-template: `Alpaca.json`, `ChatML.json`, `Metharme.json`, `Muse-Glimmer.json`,
-and `Vicuna.json`. The repository carries no source URL, version, or upstream
-author metadata for these marker sets, so this notice does not attribute their
-exact strings to a particular publication or person. No community
-implementation is represented as included.
+Other bundled names (`Alpaca.json`, `ChatML.json`, `Metharme.json`,
+`Muse-Glimmer.json`, and `Vicuna.json`) denote community prompt formats rather
+than vendor templates. No third-party implementation is included.

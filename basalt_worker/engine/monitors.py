@@ -1,4 +1,4 @@
-"""Periodic read-only polls of the AI Horde (plan §3.5, engine monitors).
+"""Periodic read-only polls of the AI Horde.
 
 ``HordeMonitor`` feeds the interface with the horde's kudo situation, the worker's record,
 the owner account, horde-wide performance, modes, news and moderator messages, and gives
@@ -11,7 +11,7 @@ the :class:`~basalt_worker.engine.events.HordeEvent` /
 Every cycle polls seven independent endpoints; a failure in one never skips the others, is
 reported as exactly one ``error`` event per cycle and stretches the pause before the next
 cycle up to a one-minute cap. Everything published here is horde data or metadata; no prompt
-or reply text ever flows through this module (G11).
+or reply text ever flows through this module.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class HordeMonitor:
         """The latest horde facts; the default facts before the first successful poll."""
         record = self._worker_record
         return HordeFacts(
-            known_models=frozenset(entry["name"] for entry in self._models if isinstance(entry.get("name"), str)),
+            known_models=frozenset(name for entry in self._models if isinstance(name := entry.get("name"), str)),
             owner_trusted=None if self._account is None else bool(self._account.get("trusted")),
             worker_maintenance=None if record is None else record.get("maintenance_mode"),
             worker_paused=None if record is None else record.get("paused"),
@@ -291,8 +291,7 @@ class HordeMonitor:
             done, pending = await asyncio.wait({sleeper, stopper}, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+            await asyncio.gather(*pending, return_exceptions=True)
             if stopper in done:
                 break
 

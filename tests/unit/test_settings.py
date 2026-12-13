@@ -142,35 +142,22 @@ def test_valid_worker_names_are_accepted(good_name: str) -> None:
     assert WorkerSettings(name=good_name).name == good_name
 
 
-@pytest.mark.parametrize("key", ["bridge_agent", "agent", "api_key", "apikey"])
-def test_identity_and_key_fields_do_not_exist_at_top_level(key: str) -> None:
-    """Nothing may configure the bridge agent or smuggle in a key through settings (G2/G3)."""
+@pytest.mark.parametrize("key", ["bridge_agent", "agent", "api_key", "apikey", "budget"])
+def test_unknown_top_level_key_is_rejected(key: str) -> None:
+    """extra=forbid rejects unknown keys (including identity and API key fields), naming them."""
     with pytest.raises(ValidationError) as exc_info:
         Settings(**{key: "not-a-setting"})
     assert key in str(exc_info.value)
 
 
-@pytest.mark.parametrize("key", ["bridge_agent", "agent"])
-def test_identity_fields_do_not_exist_inside_a_section(key: str) -> None:
-    """The forbidden keys are rejected in every section too, not only at the top level."""
+@pytest.mark.parametrize("key", ["bridge_agent", "agent", "bogus"])
+def test_unknown_section_key_is_rejected(key: str) -> None:
+    """extra=forbid rejects unknown keys inside sections, naming them."""
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(horde={key: "not-a-setting"})
+    assert key in str(exc_info.value)
     with pytest.raises(ValidationError):
         Settings(worker={key: "not-a-setting"})
-    with pytest.raises(ValidationError):
-        Settings(horde={key: "not-a-setting"})
-
-
-def test_unknown_top_level_key_is_rejected() -> None:
-    """extra=forbid rejects unknown keys at the top level, naming them."""
-    with pytest.raises(ValidationError) as exc_info:
-        Settings(**{"budget": 1})
-    assert "budget" in str(exc_info.value)
-
-
-def test_unknown_section_key_is_rejected() -> None:
-    """extra=forbid rejects unknown keys inside a section, naming them."""
-    with pytest.raises(ValidationError) as exc_info:
-        Settings(horde={"bogus": 1})
-    assert "bogus" in str(exc_info.value)
 
 
 def test_card_overrides_default_to_auto_none() -> None:

@@ -2,13 +2,10 @@
 
 The pane under test is the one the shell mounts (``app.current_pane_widget``); every
 gesture is clicked or pressed like a user would and asserted through its effect — the
-``FakeSupervisor``'s recorded calls, the store, and the shell's current pane. No network
-(G8): no ``horde_factory`` is ever attached, so the shell cannot reach ``aihorde.net``.
+``FakeSupervisor``'s recorded calls, the store, and the shell's current pane.
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 
@@ -24,8 +21,6 @@ from basalt_worker.tui.store import JobRow, Store
 from basalt_worker.tui.widgets import Pill, StatusCard
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, plain_text, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "panes"
 
 EMPTY_NAME = "BasaltWorker-dash-empty"
 
@@ -461,9 +456,14 @@ async def test_job_ids_that_sanitise_alike_get_distinct_rows() -> None:
         row_ids = [row.id for row in app.query_one("#jobs-list").children]
         assert len(row_ids) == 2
         assert len(set(row_ids)) == 2
-        pane = app.current_pane_widget
-        assert isinstance(pane, DashboardPane)
-        assert {pane._job_by_row[row_id] for row_id in row_ids} == {"a/b", "a:b"}
+        selected: set[str | None] = set()
+        for row_id in row_ids:
+            app.post_message(PaneOpen("dashboard"))
+            await settle(pilot, app)
+            await pilot.click(f"#{row_id}")
+            await settle(pilot, app)
+            selected.add(store.state.selected_job)
+        assert selected == {"a/b", "a:b"}
 
 
 async def test_an_alert_pill_carries_the_sizing_class() -> None:
@@ -472,29 +472,3 @@ async def test_an_alert_pill_carries_the_sizing_class() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await settle(pilot, app)
         assert app.query_one("#alert-basalt-version", Pill).has_class("alert-pill")
-
-
-async def test_one_screenshot_at_200x60_with_the_demo_store() -> None:
-    """The populated dashboard lands in tests/artifacts/panes/dashboard.svg."""
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    app = build_app()
-    async with app.run_test(size=(200, 60)) as pilot:
-        await settle(pilot, app)  # the rebuilds finish before the capture
-        written = app.save_screenshot(filename="dashboard.svg", path=str(ARTIFACTS))
-        assert Path(written).is_file()
-        assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
-
-
-async def test_populated_dashboard_layout_and_screenshot_at_80x24() -> None:
-    """The populated dashboard remains valid at minimum size and exports a reviewable SVG."""
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    app = build_app()
-    async with app.run_test(size=(80, 24)) as pilot:
-        await settle(pilot, app)
-        assert_layout(app)
-        main = app.query_one("#main").region
-        for widget_id in ("#card-worker", "#card-engine", "#card-kudos", "#card-horde", "#start-stop"):
-            assert main.contains_region(app.query_one(widget_id).region), widget_id
-        written = app.save_screenshot(filename="dashboard-80x24.svg", path=str(ARTIFACTS))
-        assert Path(written).is_file()
-        assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")

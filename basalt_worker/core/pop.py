@@ -1,7 +1,7 @@
 """The exact registration body for the AI-Horde text pop, assembled only from a model card.
 
 The horde routes strictly by the declared fields, so the pop body never reads engine facts
-directly — only card values (plan §3.2). Image-only declarations are never invented, and
+directly — only card values. Image-only declarations are never invented, and
 ``extra_slow_worker`` is never sent: the horde does not parse it on the text pop endpoint.
 """
 

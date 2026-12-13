@@ -1,5 +1,4 @@
-"""Prompt-job runner (plan §3.5 W2A): the asyncio port of the legacy bridge's ``run_prompt_job``,
-``stream_raw``, ``_raw_request`` and ``fallback_prompt``.
+"""Prompt-job runner: runs a Horde KoboldAI prompt job on Basalt's raw generate stream.
 
 A horde prompt job (``ctx.kind == "prompt"``) carries a raw KoboldAI payload. The runner
 classifies the prompt against the client format tables (``core.prompt_adapter.rewrite``):
@@ -11,7 +10,7 @@ the response streams from ``POST /api/extra/generate/stream`` under the bridge-s
 cut-offs (job deadline, runaway cap, thinking budget), the KoboldAI output rules apply
 (stop backfill, output flags, empty-generation retry) and the runner submits
 ``{id, generation, seed}`` — or faults the job with the right reason. Events and logs carry
-lengths, ids and kinds, never prompt or reply text (G11). A popped job is always answered:
+lengths, ids and kinds, never prompt or reply text. A popped job is always answered:
 an unexpected exception faults the job before it surfaces.
 """
 
@@ -31,6 +30,13 @@ from basalt_worker.adapters.basalt_client import BasaltError
 from basalt_worker.adapters.horde_client import HordeError
 from basalt_worker.core import prompt_adapter
 from basalt_worker.core.faults import FaultReason, fault_body
+from basalt_worker.core.prompt_adapter.rewrite import (
+    classify_incoming,
+    engine_stops,
+    messages_for_template,
+    rewrite_continuation,
+    thinking_kwargs,
+)
 from basalt_worker.core.prompt_jobs import RawBuild, build_raw_request
 from basalt_worker.core.samplers import (
     MORE_SAMPLERS_KEYS,
@@ -40,7 +46,7 @@ from basalt_worker.core.samplers import (
     unsupported_sampler_notes,
 )
 from basalt_worker.core.thinking import THINK_CLOSE, strip_think, thinking_is_open
-from basalt_worker.engine import capabilities
+from basalt_worker.engine import capabilities, template_snapshot
 from basalt_worker.engine.events import JobEvent, LogEvent
 from basalt_worker.engine.jobs_types import JobContext, Outcome
 from basalt_worker.engine.submit import SUBMIT_ATTEMPTS, submit_with_retry
@@ -158,21 +164,7 @@ def classify_fault(error: BasaltError) -> FaultReason:
 
 
 async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
-    """The body of :func:`run_prompt_job`, everything except the cancellation guard.
-
-    The rewriter and the template snapshot are imported here rather than at module import:
-    the two modules land with their own slices, and a module-level import would break
-    collection while they do not exist yet.
-    """
-    from basalt_worker.core.prompt_adapter.rewrite import (
-        classify_incoming,
-        engine_stops,
-        messages_for_template,
-        rewrite_continuation,
-        thinking_kwargs,
-    )
-    from basalt_worker.engine.template_snapshot import current, refresh
-
+    """The body of :func:`run_prompt_job`, everything except the cancellation guard."""
     payload = ctx.pop.get("payload") or {}
     original = str(payload.get("prompt") or "")
     settings = ctx.settings
@@ -188,9 +180,9 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
     incoming = classify_incoming(original, candidates)
     budget, why = prompt_adapter.budget_of(payload, max_length_hint, default_budget)
     thinking = "off" if budget == 0 else "budget" if budget else "unrestricted"
-    snapshot = current(ctx.basalt)
+    snapshot = template_snapshot.current(ctx.basalt)
     if snapshot is None:
-        snapshot = await refresh(ctx.basalt)
+        snapshot = await template_snapshot.refresh(ctx.basalt)
     client_stops = [stop for stop in (payload.get("stop_sequence") or []) if stop]
     source = None
     if incoming.action == "adapt" and snapshot is not None and snapshot.markers is not None:
@@ -205,11 +197,10 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
     if source is not None and snapshot is not None and snapshot.markers is not None:
         stops, backfill = engine_stops(client_stops, source, snapshot.markers)
         kwargs = thinking_kwargs(budget, payload)
+        messages = messages_for_template(incoming.turns)
         try:
-            rendered = await ctx.basalt.apply_template(
-                messages_for_template(incoming.turns), chat_template_kwargs=kwargs or None
-            )
-        except Exception as exc:  # BasaltError included: a refused render is not the requester's fault
+            rendered = await ctx.basalt.apply_template(messages, chat_template_kwargs=kwargs or None)
+        except BasaltError as exc:
             message = f"job {ctx.job_id}: template render failed ({type(exc).__name__})"
             await ctx.bus.publish(LogEvent(level="warning", message=message))
             info["reason"] = "apply-template failed"
@@ -287,8 +278,8 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
             return await _fault(ctx, None, "empty generation", prep=info, dropped=build.dropped, start=start)
         stops, backfill = client_stops, {}  # the retry is the client's own text: no translation left
         info["action"] = "passthrough"
-    markers = snapshot.markers if info["action"] == "engine" and snapshot is not None else None
-    if markers is not None and source is not None and caps.engine_keeps_stop:
+    markers = snapshot.markers if info["action"] == "engine" else None
+    if markers is not None and caps.engine_keeps_stop:
         # The engine left our stop in the text. Cut a model marker only — a stop the client
         # wrote, on a prompt we did not rewrite, stays as the engine returned it.
         model_stops = set(backfill)
@@ -297,7 +288,7 @@ async def _run_prompt_job(ctx: JobContext, start: float) -> Outcome:
             if text.endswith(stop):
                 text = text[: -len(stop)]
                 break
-    if markers is not None and source is not None:
+    if markers is not None:
         text = rewrite_continuation(text, source, markers)
     text = apply_output_flags(text, payload)
     # The engine stripped the stop (older builds). Put the client's own string back, never the
@@ -571,7 +562,7 @@ async def _fault(
 def _retry_logger(ctx: JobContext) -> Callable[[HordeError, int, float], Awaitable[None]]:
     """The ``on_retry`` hook for one job's submissions: a warning on the job's bus before each sleep.
 
-    The message carries ids and status metadata only — never prompt or reply text (G11).
+    The message carries ids and status metadata only — never prompt or reply text.
     """
 
     async def on_retry(error: HordeError, attempt: int, delay: float) -> None:
@@ -585,5 +576,5 @@ def _retry_logger(ctx: JobContext) -> Callable[[HordeError, int, float], Awaitab
 
 
 def _public_prep(prep: Mapping[str, Any]) -> dict[str, Any]:
-    """The adaptation info an Outcome may carry: everything except the original prompt (G11)."""
+    """The adaptation info an Outcome may carry: everything except the original prompt."""
     return {key: value for key, value in prep.items() if key != "original"}

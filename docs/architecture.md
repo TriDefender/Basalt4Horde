@@ -1,15 +1,9 @@
-# BasaltWorker — architecture and current boundaries
+# BasaltWorker architecture
 
-BasaltWorker connects a local [Basalt](https://github.com/Ex3c4Def/basalt_ada) inference engine
+BasaltWorker connects a local [Basalt](https://github.com/jesdga95/basalt) inference engine
 to the [AI Horde](https://aihorde.net) as a **text worker**: it asks the horde for text jobs,
 runs them on the engine, and submits the results, while a terminal interface shows what is
 going on and lets one person run the whole thing with the mouse.
-
-**Current boundaries:** Engine status/control and Settings panes provide the
-operator controls described here and in the engine-management reference;
-first-run key validation is part of Settings. The configured local worker is
-the only managed record; other worker records are read-only. Production Horde
-deployment and GPU behavior are unverified.
 
 This document explains how the program is put together and why. Each section names the code
 that implements it; the rules themselves are in [horde-protocol.md](horde-protocol.md),
@@ -23,9 +17,8 @@ that implements it; the rules themselves are in [horde-protocol.md](horde-protoc
 4. The interface
 5. Settings, secrets and files
 6. Invariants
-7. Where the plan's decisions live
-8. How it is tested
-9. What is not verified
+7. How it is tested
+8. Unverified environments
 
 ## 1. The two sides
 
@@ -49,9 +42,9 @@ is tested without a terminal, and the interface is tested without a worker.
 
 | Where | What lives there |
 |---|---|
-| `basalt_worker/constants.py` | The frozen identity: `__version__`, `BRIDGE_AGENT`, `USER_AGENT`. |
+| `basalt_worker/constants.py` | The bridge identity: `__version__`, `BRIDGE_AGENT`, `USER_AGENT`. |
 | `basalt_worker/config/` | `Settings` (pydantic, six sections), the TOML store for settings and secrets, platform paths, the single-instance lock. |
-| `basalt_worker/core/` | Pure logic with no I/O: the model card and the pop body, the sampler gate, prompt- and chat-job request mapping, stream assembly and the bridge's enforcement guarantees, instruct-format adaptation (re-derived tables), thinking helpers, session statistics, fault reasons. |
+| `basalt_worker/core/` | Pure logic with no I/O: the model card and the pop body, the sampler gate, prompt- and chat-job request mapping, stream assembly and the bridge's enforcement guarantees, instruct-format adaptation, thinking helpers, session statistics, fault reasons. |
 | `basalt_worker/adapters/` | The world outside: the horde client, the Basalt client, the Basalt config file, the managed engine process, the engine facts. |
 | `basalt_worker/engine/` | The asyncio runtime: events, the bus, the ports (the seam), the card builder, the pool, the two job runners, submit retry, the three supervisors. |
 | `basalt_worker/runtime.py` | The composition root: builds the parts and runs them together. |
@@ -68,8 +61,7 @@ Dependencies point one way: `tui` → `engine`/`adapters`/`core`/`config`; `engi
 
 ### 3.1 The seam (`engine/ports.py`)
 
-The engine side, the horde monitors and the worker were written in parallel against three
-protocols, and they still talk only through them:
+The engine side, the horde monitors and the worker talk through three protocols:
 
 | Protocol | Implemented by | Used by | Offers |
 |---|---|---|---|
@@ -253,7 +245,7 @@ one parent on different edges do not overlap.
 | Text only: no image endpoint is ever called | `adapters/horde_client.py` has none; a guardrail scan at every gate |
 | One pop per poll interval per worker, whatever the thread count | `engine/pool.py`; `tests/integration/test_pool.py` |
 | No pop without a key, without the instance lock, or against an engine that cannot serve | `WorkerSupervisor.start_worker` and `_pop` |
-| A popped job is always answered | the never-drop nets in both runners; `engine/submit.py` |
+| A popped job is always answered | both runners fault any error before it escapes; `engine/submit.py` |
 | Never declare a capability the engine was not observed to have | `core/model_card.py`; `engine/card_builder.py` |
 | Deadlines use the monotonic clock | `WorkerSupervisor._run_job`; both runners' cut-offs |
 | Every stop path drains, then marks maintenance | `WorkerSupervisor.stop_worker`, `_shutdown` |
@@ -266,27 +258,7 @@ one parent on different edges do not overlap.
 | The shell's header and footer are never covered; every interactive widget is visible | `tests/tui/layout.py`, `tests/tui/test_app.py` |
 | No test changes process-wide state for the tests after it | the autouse fixture in `tests/conftest.py` |
 
-## 7. Where the plan's decisions live
-
-| Decision | Where |
-|---|---|
-| D1 stack (Python ≥ 3.11, Textual, httpx, pydantic v2, uv, PyInstaller) | `pyproject.toml`, `packaging/` |
-| D3 the identity is one frozen literal | `constants.py` |
-| D4 managed and attached engine modes | `engine/engine_supervisor.py`, `adapters/basalt_process.py` |
-| D5 one asyncio loop; the runtime imports no Textual | `engine/`, `runtime.py` |
-| D6 the card is derived data with provenance; `threads` is the engine's serving slots | `core/model_card.py`, `engine/card_builder.py` |
-| D7 every stop path drains, then marks maintenance | `engine/supervisor.py`; `tui/exit_guard.py` (a window close) |
-| D8/D9 clean-room; adapter tables re-derived in our own schema | `core/prompt_adapter/`, `NOTICE` |
-| D10/D11 secrets outside the repo; prompts not logged | `config/store.py`, `logsink.py` |
-| D12 in-process fakes; an optional real-engine test | `tests/contract/`, `tests/integration/test_real_basalt_mock_engine.py` |
-| D13 Windows first, POSIX through a `ProcessHandle` abstraction | `adapters/basalt_process.py` |
-| D14 frozen contracts before parallel work | `engine/ports.py`, `engine/events.py`, `engine/jobs_types.py`, `tui/messages.py`, `tui/store.py` |
-| D15 one visual dialect | `tui/theme.tcss`, `tui/widgets/`, `docs/pane-recipe.md` |
-| D16 one instance per configuration directory | `config/instance_lock.py`, `runtime.py` |
-| D17 one pop loop, N runners | `engine/pool.py` |
-| D18 the engine auto-restart | `engine/engine_supervisor.py` |
-
-## 8. How it is tested
+## 7. How it is tested
 
 - **Unit tests** for the pure logic and each adapter.
 - **Contract tests** (`tests/contract/`): the fakes themselves against the horde's and the
@@ -296,24 +268,19 @@ one parent on different edges do not overlap.
   (`test_end_to_end.py`); the `serve` entry point itself, headless, from a configuration
   directory to the exit code (`test_serve.py`).
 - **Interface tests** (`tests/tui/`): every pane and dialog driven with Textual's `Pilot` —
-  clicks, keys, layout at both sizes, one SVG artifact per pane.
+  clicks, keys, and layout at both sizes (plus `--screenshot` coverage in `test_cli.py`).
 - **The real engine, optionally**: with `BASALT_BIN` set,
   `test_real_basalt_mock_engine.py` starts the actual `basalt serve --mock-engine` and checks
   the facts, both streams, the control routes and the stop ladder's no-leftovers promise.
 
-No test contacts the horde. The whole suite runs in about a minute and a quarter.
+No test contacts the horde.
 
-## 9. What is not verified
+## 8. Unverified environments
 
-Stated plainly, because a claim without a run behind it is worth nothing:
-
-- **The live horde.** Everything about `aihorde.net` — the validated-backend treatment, the
-  kudos multipliers, the maintenance thresholds — is taken from the horde's source and its
-  swagger snapshot, not observed against the service.
-- **A real model on a GPU.** The engine was exercised with its mock engine only; a real
-  model's load progress, sleep behaviour and throughput were not run.
-- **POSIX signals.** The graceful stop path (`SIGTERM` to the process group) and the signal
-  exit handlers were written for POSIX but could only be read, not run, on the Windows machine
-  this was built on.
-- **Windows console close.** The emergency maintenance call is tested with a mock transport;
-  an actual window-close event was not provoked.
+- **Live AI Horde** — validated-backend treatment, kudos multipliers, and maintenance
+  thresholds are taken from the Horde documentation and swagger snapshot.
+- **GPU model runs** — engine integration tests use `--mock-engine`, not a GPU model.
+- **POSIX signals** — the `SIGTERM` process-group stop path and POSIX signal handlers were
+  not run on Linux/macOS in this repo's development environment.
+- **Windows console close** — the emergency maintenance call is tested with a mock
+  transport rather than a real window-close event.

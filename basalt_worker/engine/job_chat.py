@@ -1,13 +1,10 @@
-"""The chat-job runner (plan §3.5 ``run_chat_job``): one horde chat job from pop payload to submit.
+"""The chat-job runner: runs one horde chat job from pop payload to submit.
 
 The runner streams Basalt's ``POST /v1/chat/completions``, forwards the deltas to the horde's
 ``/api/v2/generate/text/progress`` endpoint while generating (each accepted post extends the
 lease — this is what keeps a streaming job alive), assembles the reply, enforces the two
 guarantees the bridge advertises (``tool_choice_enforced``, ``structured_output_enforced``)
-and submits the message — or faults the job with the reason the horde expects. The asyncio
-port of the legacy ``run_chat_job`` / ``stream_chat`` / ``reasoning_only_retry`` /
-``submit_chat_message`` quartet, split around the pure helpers in
-:mod:`basalt_worker.core.chat_jobs` and :mod:`basalt_worker.core.enforce`.
+and submits the message — or faults the job with the reason the horde expects.
 """
 
 from __future__ import annotations
@@ -110,7 +107,7 @@ async def _run_chat(ctx: JobContext, started: float) -> Outcome:
     if payload.get("messages_url") and not payload.get("messages"):
         try:
             messages = await fetch_messages(str(payload["messages_url"]))
-        except Exception as exc:
+        except (httpx.HTTPError, OSError, ValueError) as exc:
             await _log(ctx, "warning", f"messages_url fetch failed ({type(exc).__name__})")
             return await _fault(
                 ctx,
@@ -181,7 +178,7 @@ async def _run_chat(ctx: JobContext, started: float) -> Outcome:
             coerced = coerce_json_content(content)
             parsed: Any = None
             if coerced is not None:
-                with suppress(ValueError, TypeError):
+                with suppress(ValueError):
                     parsed = json.loads(coerced)
             if parsed is None:
                 return await _fault(
@@ -345,14 +342,14 @@ async def _stream(
             return
         else:
             if ack.status == 200:
-                seq = ack.accepted_seq if isinstance(ack.accepted_seq, int) else seq + 1
+                seq = ack.accepted_seq if ack.accepted_seq is not None else seq + 1
                 if ack.cancelled:
                     cancelled = True
                     cancel.set()
                 progress_posts += 1
             elif ack.status == 409:
                 # the horde names the seq it accepts next; 0 is a real answer, so no ``or`` default here
-                expected = ack.expected_seq if isinstance(ack.expected_seq, int) else seq + 1
+                expected = ack.expected_seq if ack.expected_seq is not None else seq + 1
                 seq = expected - 1
                 await _log(ctx, "warning", f"progress out of sequence (the horde expects {expected}); resyncing")
             elif ack.status in (404, 413):
@@ -470,7 +467,7 @@ async def _fault_after_cancel(ctx: JobContext, started: float) -> None:
         except HordeError as exc:
             await _log(ctx, "warning", f"fault submit after cancellation failed ({exc.status} {exc.rc})")
 
-    with suppress(BaseException):
+    with suppress(Exception, asyncio.CancelledError):
         await asyncio.wait_for(asyncio.shield(_submit()), _CANCEL_SUBMIT_BUDGET_S)
 
 
@@ -491,14 +488,14 @@ async def _finish(ctx: JobContext, outcome: Outcome) -> Outcome:
 
 
 async def _log(ctx: JobContext, level: str, message: str) -> None:
-    """Publish a LogEvent on the job's bus (metadata only — never prompt or reply text, G11)."""
+    """Publish a LogEvent on the job's bus (metadata only — never prompt or reply text)."""
     await ctx.bus.publish(LogEvent(level=level, message=message))
 
 
 def _retry_logger(ctx: JobContext) -> Callable[[HordeError, int, float], Awaitable[None]]:
     """The ``on_retry`` hook for one job's submissions: a warning on the job's bus before each sleep.
 
-    The message carries ids and status metadata only — never prompt or reply text (G11).
+    The message carries ids and status metadata only — never prompt or reply text.
     """
 
     async def on_retry(error: HordeError, attempt: int, delay: float) -> None:

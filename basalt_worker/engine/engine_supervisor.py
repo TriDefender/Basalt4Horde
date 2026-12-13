@@ -1,6 +1,6 @@
 """Engine-side runtime: fresh facts, a supervised owned process, engine actions and output piping.
 
-``EngineSupervisor`` is the engine half of the runtime (plan §3.5) and the bridge's
+``EngineSupervisor`` is the engine half of the runtime and the bridge's
 implementation of :class:`~basalt_worker.engine.ports.EnginePort`. Both modes keep an
 :class:`~basalt_worker.adapters.engine_facts.EngineWatch` fresh every ``interval_s`` and
 alert once per 30-s down episode. In **managed** mode it also owns the ``basalt serve``
@@ -308,10 +308,9 @@ class EngineSupervisor:
             return  # a load in progress must not probe
         if model_id == self._template_model:
             return
-        with contextlib.suppress(Exception):
-            snapshot = await template_snapshot.refresh(self._basalt)
-            if snapshot is not None:
-                self._template_model = model_id
+        snapshot = await template_snapshot.refresh(self._basalt)
+        if snapshot is not None:
+            self._template_model = model_id
 
     # --- run / stop ---------------------------------------------------------
 
@@ -624,6 +623,5 @@ class EngineSupervisor:
         self._pump_task = None
         if pump is None:
             return
-        if not pump.done():
-            pump.cancel()
+        pump.cancel()
         await asyncio.gather(pump, return_exceptions=True)

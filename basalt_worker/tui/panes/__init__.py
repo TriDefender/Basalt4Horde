@@ -29,10 +29,11 @@ class Pane(Vertical):
     NAME: ClassVar[str]
     #: The pane's title, shown by the pane itself in its first line.
     TITLE: ClassVar[str]
+    _loading_notice_shown: bool = False
 
     def notify_engine_loading(self, state: UiState) -> None:
         pending = state.worker_state == "stopped" and state.worker_error.startswith("Engine is loading,")
-        if pending and not getattr(self, "_loading_notice_shown", False):
+        if pending and not self._loading_notice_shown:
             self.notify(state.worker_error, title="Starting worker", timeout=7)
         self._loading_notice_shown = pending
 

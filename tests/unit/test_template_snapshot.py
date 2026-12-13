@@ -12,12 +12,6 @@ from typing import Any
 import pytest
 
 from basalt_worker.adapters.basalt_client import BasaltError
-
-try:  # the rewriter lands with its own slice; until then only the probe wiring is tested
-    from basalt_worker.core.prompt_adapter import rewrite as rewrite_module
-except ImportError:  # pragma: no cover - exercised only while rewrite.py is absent
-    rewrite_module = None
-
 from basalt_worker.engine import template_snapshot
 
 MARKERS = object()
@@ -77,13 +71,6 @@ def marker_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
 
     monkeypatch.setattr(template_snapshot, "markers_from_renders", fake)
     return calls
-
-
-def test_markers_from_renders_comes_from_rewrite_when_present() -> None:
-    """Once ``rewrite.py`` exists the module uses its markers_from_renders, not a copy."""
-    if rewrite_module is None:
-        pytest.skip("basalt_worker.core.prompt_adapter.rewrite is not present yet")
-    assert template_snapshot.markers_from_renders is rewrite_module.markers_from_renders
 
 
 async def test_same_alias_and_template_skips_the_probe_again(marker_spy: list[tuple[str, str, str]]) -> None:

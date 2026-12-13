@@ -1,12 +1,11 @@
-# Engine configuration and engine-management status
+# Engine configuration and management
 
-Reference for engine configuration and the implemented Engine pane. The pane
-shows observed engine health, version, model list and selected model status,
-serving-slot records (or aggregate serving count), load progress, recent engine
-log lines, and a sanitized managed launch command. Managed mode exposes
+Reference for engine configuration and the Engine pane. The pane shows observed
+engine health, version, model list and selected model status, serving-slot
+records (or aggregate serving count), load progress, recent engine log lines,
+and a sanitized managed launch command. Managed mode exposes
 launch/stop/restart; attached mode exposes HTTP controls against the configured
-URL but cannot own, launch or stop the external process. The UI contract has
-focused fake-supervisor tests; live GPU/model behavior remains unverified.
+URL but cannot own, launch or stop the external process.
 
 ## Contents
 
@@ -59,12 +58,12 @@ Environment given to the child: `PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`
 `start_new_session` (`spawn_subprocess`) — that is what makes the group-wide stop signals
 of §3 possible.
 
-What `basalt serve` itself does (verified live against the Basalt fork's binary): it is a
-**launcher** — it runs the Python server over the binary, enters the engine's install
-directory, and picks the interpreter itself when `--python` is absent (the venv inside the
-source tree, else `python` on PATH). `--mock-engine` **cannot** be combined with `--config`.
+What `basalt serve` does: it is a **launcher** — it runs the Python server over
+the binary, enters the engine's install directory, and picks the interpreter itself
+when `--python` is absent (the venv inside the source tree, else `python` on PATH).
+`--mock-engine` **cannot** be combined with `--config`.
 
-**The API key** (rule G2):
+**The API key**:
 
 - It comes from `basalt_api_key` in `secrets.toml` or the `BASALT_API_KEY` environment
   variable (`resolve_basalt_key`, `config/store.py`); whoever composes the runtime passes
@@ -106,12 +105,11 @@ the error alert *"Engine launch failed"* (`engine-launch`).
 | 4. port poll | TCP-connect to `127.0.0.1:<port>` until it refuses, so a follow-up start never fights a lingering listener | at most **10 s**, 0.25 s per poll (`PORT_POLL_BUDGET` / `PORT_POLL_INTERVAL`) |
 | 5. cleanup | delete the key file, forget the handle | — |
 
-Honest Windows note (**verified live** with `basalt serve --mock-engine`): step 1 on
-Windows sends `CTRL_BREAK_EVENT`, which ends the launcher at once (exit code `0xC000013A`).
-That is quick and orphan-free — Basalt puts every child in a kill-on-close job, so the
-server and engine die with the launcher — but it is **not a clean shutdown**: Basalt
-installs no Ctrl-Break handler. On POSIX, step 1 is `SIGTERM` to the process group, which
-Basalt handles cleanly; **that path could not be run on this machine and is unverified.**
+On Windows, step 1 sends `CTRL_BREAK_EVENT`, which ends the launcher at once
+(exit code `0xC000013A`). That is quick and orphan-free — Basalt puts every child
+in a kill-on-close job, so the server and engine die with the launcher — though
+Basalt installs no Ctrl-Break handler, so it is not a graceful shutdown. On POSIX,
+step 1 sends `SIGTERM` to the process group.
 
 The no-leftovers claim is what the real-engine test pins: after both the normal ladder and
 a forced stop (graceful step disabled) no process of the launcher's tree, no port and no
@@ -192,7 +190,7 @@ wins):
 
 ## 6. Sleep and wake
 
-Basalt sleeps two ways (**verified live**):
+Basalt sleeps two ways:
 
 1. **Idle sleep** — the engine dozes between requests; `asleep` is true, the state is
    `asleep`, and the **next request wakes the model in seconds**. The worker keeps
@@ -203,9 +201,8 @@ Basalt sleeps two ways (**verified live**):
 
 Control routes (`BasaltClient.sleep` / `wake`, `adapters/basalt_client.py`):
 `POST /sleep` and `POST /wake`, both with an **empty JSON object** `{}` and a JSON
-`Content-Type` header. A 501 means the engine does not support the route (a mock engine,
-for instance) — **verified live**: `/sleep` on `--mock-engine` answers 501 while `/wake`
-is idempotent on an awake engine.
+`Content-Type` header. A 501 means the engine does not support the route (`/sleep` on
+`--mock-engine` answers 501 while `/wake` is idempotent on an awake engine).
 
 Every user-facing message the actions can produce comes from the error translation table
 `_map_basalt_error` (`engine/engine_supervisor.py`), which turns a classified
@@ -362,7 +359,7 @@ plan instead of going through the supervisor's config launch (module docstring).
 timeout: 120 s per engine (`STARTUP_TIMEOUT_S`). It uses an obviously fake key
 (`fake-real-engine-key-0000`).
 
-What it proves (**all verified live**):
+What it covers:
 
 - The facts gather reads the **real** `/health`, `/api/extra/version`, `/v1/models` and
   `/v1/status` shapes: state `ready`, `is_basalt`, a model id, an `n_ctx`,
@@ -376,6 +373,3 @@ What it proves (**all verified live**):
 - The **stop ladder leaves nothing behind**: after the normal ladder, and after a forced
   stop (graceful step unavailable), no process of the launcher's tree, no listening port
   and no key file remain — because Basalt puts every child in a kill-on-close job.
-
-What it cannot prove here: the POSIX `SIGTERM` graceful path (§3, unverified) and any
-behaviour of a real model run.

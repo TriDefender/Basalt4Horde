@@ -138,7 +138,6 @@ async def test_...() -> None:
     async with app.run_test(size=(200, 60)) as pilot:
         ...
         assert_layout(app)                      # ... and 200×60
-        app.save_screenshot(filename="jobs.svg", path=str(ARTIFACTS))
 ```
 
 - Mount the pane through `PaneOpen` (that is what the shell does) or query the pane
@@ -156,9 +155,10 @@ async def test_...() -> None:
   in the message pump).
 - A pane that depends on its width is also tested across a resize
   (`await pilot.resize_terminal(width, height)`), since Textual lays text out once.
-- One populated SVG per pane into `tests/artifacts/panes/<name>.svg` (git-ignored).
+- Use `uv run python -m basalt_worker --screenshot <dir>` when capturing SVGs for visual
+  review; `tests/tui/test_cli.py` already covers screenshot output for every pane.
 - Use the `FakeSupervisor` pattern from `tests/tui/test_app.py` (records calls, raises
-  on demand); never a real runtime, never a network (G8), only `tmp_path` paths (G6).
+  on demand); never a real runtime, never a network, only `tmp_path` paths.
 
 ## 6. Rules of thumb
 

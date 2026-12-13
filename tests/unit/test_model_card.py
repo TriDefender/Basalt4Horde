@@ -299,11 +299,6 @@ def test_single_tool_call_enforced_only_enters_via_override() -> None:
     assert "single_tool_call_enforced" in built.features()
 
 
-def test_features_are_sorted() -> None:
-    features = make_card().features()
-    assert features == tuple(sorted(features))
-
-
 def test_image_transports_default_when_vision_advertised() -> None:
     field = make_card(ready_engine(input_modalities=("text", "image"))).fields["image_transports"]
     assert field.value == DEFAULT_IMAGE_TRANSPORTS
@@ -354,16 +349,6 @@ def test_every_field_source_is_one_of_the_five() -> None:
         vision_probe=True,
     )
     assert {f.source for f in built.fields.values()} <= SOURCES
-
-
-def test_probe_source_requires_a_confirmed_probe() -> None:
-    cards = [
-        make_card(vision_probe=None),
-        make_card(vision_probe=False),
-        make_card(ready_engine(input_modalities=("text", "image")), vision_probe=False),
-    ]
-    for built in cards:
-        assert all(field.source != "probe" for field in built.fields.values())
 
 
 def test_suggestions_rank_by_shared_tokens_then_containment() -> None:

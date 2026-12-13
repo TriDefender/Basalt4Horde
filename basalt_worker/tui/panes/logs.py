@@ -3,7 +3,7 @@
 The pane is a view over ``UiState.logs`` (the store's ring of ``LogEvent``);
 its controls (level filter, text filter, autoscroll) are local state. It posts
 no message. Every line passes :func:`basalt_worker.logsink.redact` before it is
-shown, so a secret that slipped into a log message never reaches the screen (G2).
+shown, so a secret that slipped into a log message never reaches the screen.
 """
 
 from __future__ import annotations

@@ -10,7 +10,6 @@ exercised against a loopback listener; the engine-output buffer and the key file
 from __future__ import annotations
 
 import asyncio
-import inspect
 import socket
 import stat
 import sys
@@ -473,8 +472,7 @@ async def test_stop_awaits_an_async_port_probe(tmp_path: Path) -> None:
     assert checks == [("127.0.0.1", 9002)]
 
 
-async def test_default_port_probe_is_a_coroutine_and_sees_a_listener() -> None:
-    assert inspect.iscoroutinefunction(_port_open)  # it shares the event loop the interface runs on
+async def test_default_port_probe_sees_a_listener() -> None:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         server.bind(("127.0.0.1", 0))

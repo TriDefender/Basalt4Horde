@@ -1,4 +1,4 @@
-"""Contract tests for :mod:`basalt_worker.adapters.horde_client` (plan §4 W1G).
+"""Contract tests for :mod:`basalt_worker.adapters.horde_client`.
 
 Every test drives the real ``HordeClient`` through an ``httpx.MockTransport`` — either
 the in-process :class:`~tests.contract.fake_horde.FakeHorde` for endpoint behaviour or
@@ -369,6 +369,7 @@ async def test_worker_messages_filters_by_worker_and_validity() -> None:
 async def test_status_endpoints_return_fake_state() -> None:
     """find_user, performance, modes, news and models each return the configured state."""
     fake = FakeHorde()
+    fake.news = [{"title": "hello"}]
     fake.models = [{"name": "gemma-3", "count": 2, "type": "text"}]
     async with fake.client() as client:
         assert await client.find_user() == fake.account

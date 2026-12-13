@@ -1,15 +1,12 @@
-# The AI-Horde text protocol: reference and verification limits
+# The AI-Horde text protocol
 
-Reference for the owner who has to diagnose the worker's side of the AI-Horde text API.
-Every rule states where it lives in the code. Anything that is a property of the horde
-rather than of this worker is marked **"as of the swagger snapshot in docs/"** — that is
-what the snapshot in `docs/horde-swagger.json` (AI Horde API 2.6) states; behaviour of the
-live `aihorde.net` service is not verified here.
+Reference for the worker's side of the AI-Horde text API. Every rule states where
+it lives in the code; Horde-side schemas and error codes come from the swagger
+snapshot in `docs/horde-swagger.json` (AI Horde API 2.6).
 
-This is a protocol reference, not a claim that every endpoint is exposed in the
-UI. Settings validates a missing Horde credential against the selected URL
-before saving it; worker administration remains limited to the configured
-local worker, and other worker records are read-only.
+Settings validates a missing Horde credential against the selected URL before
+saving it; worker administration applies to the configured local worker, and
+other worker records stay read-only.
 
 All endpoint paths below are prefixed by the configured horde URL
 (`horde.url`, default `https://aihorde.net`, `basalt_worker/config/settings.py` →
@@ -32,8 +29,8 @@ All endpoint paths below are prefixed by the configured horde URL
 
 ## 1. Endpoints
 
-The worker is a **text worker only**. The image endpoints are out of scope by design
-(rule G1, `AGENTS.md`): it never calls `POST /v2/generate/pop` or `POST /v2/generate/submit`
+The worker is a **text worker only**. Image endpoints are out of scope:
+it never calls `POST /v2/generate/pop` or `POST /v2/generate/submit`
 (the image pair), never `/v2/interrogate/*`, and never sends an image-worker field.
 
 What it does call — every call is made by one method of `HordeClient`
@@ -81,15 +78,14 @@ Content-Type:  application/json
   description ("The worker name, version and website"). It has **no leading "v"** on the
   version because the horde's own examples carry the version bare: the snapshot's
   `bridge_agent` default is `unknown:0:unknown` and its example is
-  `AI Horde Worker reGen:4.1.0:https://...`. The literal is hard-coded: `constants.py` is
-  a frozen file and the settings model deliberately has no field for identity
-  (`basalt_worker/config/settings.py` module docstring: "Identity is deliberately absent:
-  no field may change the bridge agent"). No code path alters it (rule G3).
+  `AI Horde Worker reGen:4.1.0:https://...`. The literal is hard-coded in
+  `constants.py` and the settings model deliberately has no field for identity
+  (`basalt_worker/config/settings.py`). No code path alters it.
 - What the horde does with an unknown `bridge_agent`: the snapshot says the *request* side
   defaults `validated_backends` to `true` — "only inference backends that are validated by
   the AI Horde devs will serve this request" (`GenerationInputKobold` in the snapshot).
   What qualifies a bridge agent as validated, and any kudos price of an unknown one, is
-  **not stated in the snapshot** and is unverified against the live horde.
+  not stated in the swagger snapshot.
 
 ## 3. The pop
 
@@ -149,16 +145,15 @@ The worker reads a pop response as follows (`HordeClient.pop` → `PopResult`):
 - a body without a truthy `id` means "no job now";
 - `skipped` — skip counters (see below);
 - `messages` — horde messages addressed to the worker;
-- otherwise the job itself, a `GenerationPayloadKobold` as of the swagger snapshot in docs/:
+- otherwise the job itself, a `GenerationPayloadKobold`:
   `id` (UUID), `payload` (the Kobold-style payload: `prompt` + generation params, or
   `messages` for a chat job), `model`, `ttl`, `skipped`, `softprompt`, `ids`,
-  `extra_source_images` (image-side; unused here). The snapshot's pop description says a
+  `extra_source_images` (image-side; unused here). The pop description says a
   chat job's response carries `chat: true` and a payload with `messages` in place of a
-  prompt, referring to a `GenerationPayloadChat` model that the snapshot itself does not
+  prompt, referring to a `GenerationPayloadChat` model that the swagger snapshot does not
   define.
 
-Skip counters (`skipped` object), as of the swagger snapshot in docs/
-(`NoValidRequestFound` + its Kobold extension): `worker_id`, `performance`, `nsfw`,
+Skip counters (`skipped` object, `NoValidRequestFound` + its Kobold extension): `worker_id`, `performance`, `nsfw`,
 `blacklist`, `untrusted`, `models`, `bridge_version`, `kudos`, and the text-specific
 `max_context_length`, `max_length`, `matching_softprompt`. Each counts how many waiting
 requests the horde skipped for that reason. The worker accumulates them per session
@@ -197,9 +192,8 @@ record yet and is not an error (`_clear_stale_maintenance` in `engine/supervisor
 (`job["chat"]`, read in `WorkerSupervisor._run_job`); everything else is a prompt job.
 `stream_progress` — "the client wants deltas while generating" — is **not** a top-level
 field: it lives only inside the job payload (`payload.get("stream_progress")`,
-`engine/supervisor.py` and `core/chat_jobs.py`). As of the swagger snapshot in docs/, the
-pop endpoint description states that a chat job carries `chat: true` and `messages` in the
-payload in place of a prompt.
+`engine/supervisor.py` and `core/chat_jobs.py`). A chat job carries `chat: true` and
+`messages` in the payload in place of a prompt.
 
 **Deadlines.** Computed in `WorkerSupervisor._run_job` from the monotonic clock
 (`time.monotonic`; the clock is injected but must be monotonic-compatible, module
@@ -246,9 +240,8 @@ Only chat jobs stream. `HordeClient.progress` posts to
 ```
 
 `delta.content` is always present — an empty string is fine, dropping the key makes the
-thinking phase fail (`job_chat.post_delta` comment; `content` is a required property as of
-the swagger snapshot in docs/, `ChatProgressDelta`, per-field cap 262 144 characters — the
-same number sits in `_DELTA_LIMIT`, `horde_client.py`).
+thinking phase fail (`job_chat.post_delta` comment; `content` is a required property of
+`ChatProgressDelta`, per-field cap 262 144 characters).
 
 **Pacing**: at most about two posts per second — a post goes out only when the pending
 window is non-empty and 0.5 s (`PROGRESS_INTERVAL_S = 0.5`, `job_chat.py`) have passed
@@ -260,15 +253,14 @@ the pending window rides along with the next post):
 
 | Answer | Meaning | Runner reaction |
 |---|---|---|
-| `200` (`ChatProgressAccepted` as of the snapshot in docs/) | accepted; body carries `accepted_seq` and `cancelled` | adopt `accepted_seq`; if `cancelled` is true, set the cancel event and stop generating |
+| `200` (`ChatProgressAccepted`) | accepted; body carries `accepted_seq` and `cancelled` | adopt `accepted_seq`; if `cancelled` is true, set the cancel event and stop generating |
 | `409` (`ChatProgressOutOfSequence`) | sequence gap; body carries `expected_seq` | resync to `expected_seq - 1`, warning log |
 | `404` / `413` | the horde no longer takes progress for this job | stop posting, finish the generation quietly |
 | any other status | unclassified | warning log, keep generating |
 
 **Cancellation**: a `200` whose `cancelled` is true ends the stream; the runner returns a
-`cancelled` outcome and **does not submit** — as of the swagger snapshot in docs/, the
-accepted-delta description says the delta still counts and "the worker stops generating and
-does not submit".
+`cancelled` outcome and **does not submit** — the accepted delta still counts and the
+worker stops generating without submitting.
 
 ## 7. Submission
 
@@ -315,17 +307,17 @@ Faulted job (`fault_body` in `basalt_worker/core/faults.py`) — the same for bo
 
 Which reasons the horde honours: `fault_reason` is "Chat jobs only, optional, with state
 'faulted' … An unknown value is ignored, and the value is ignored on every other submit"
-(`SubmitInputKobold.fault_reason` as of the swagger snapshot in docs/) — so **the horde
-ignores `fault_reason` on prompt jobs today**; the bridge still sends it, because the
-distinction is the reference behaviour (`job_prompt._fault` docstring).
+(`SubmitInputKobold.fault_reason`) — so **the horde ignores `fault_reason` on prompt jobs
+today**; the bridge still sends it, because the distinction is the reference behaviour
+(`job_prompt._fault` docstring).
 
 **Stale and duplicate answers.** `HordeClient.submit` maps two horde answers to `None`
 instead of raising: a `404` (the job went stale) and a `400` whose rc is `DuplicateGen` or
 whose message says "already submitted" (`horde_client.submit`). A `None` answer becomes an
-`abandoned` outcome ("job went stale before submit") in both runners. As of the swagger
-snapshot in docs/, the submit endpoint refuses with `ChatSubmitInvalid`,
-`ChatSubmitNonconformant` or `ChatModelMismatch` (400) in the chat cases; the runner faults
-`reply_refused` on `ChatSubmitNonconformant` and `generation_error` otherwise.
+`abandoned` outcome ("job went stale before submit") in both runners. The submit endpoint
+refuses with `ChatSubmitInvalid`, `ChatSubmitNonconformant` or `ChatModelMismatch` (400)
+in the chat cases; the runner faults `reply_refused` on `ChatSubmitNonconformant` and
+`generation_error` otherwise.
 
 **The retry ladder** (`submit_with_retry` in `basalt_worker/engine/submit.py`): at most 5
 calls in total (`SUBMIT_ATTEMPTS = 5`), sleeping 1, 2, 4, 8 s before retries
@@ -337,11 +329,9 @@ is not started. `asyncio.CancelledError` is never caught.
 
 ## 8. Never unanswered
 
-The horde maintains workers that drop popped jobs: the code comments record the horde's
-auto-maintenance rule as 20 dropped jobs per hour (`engine/job_prompt.py`,
-`engine/job_chat.py`, `engine/submit.py` docstrings). That rule is a property of the horde;
-it is not visible in the swagger snapshot and is unverified against the live service. The
-worker's guarantee, and where it lives:
+The horde puts workers into maintenance after dropping too many popped jobs (20 dropped
+jobs per hour, a Horde-side rule not in the swagger snapshot). The worker's guarantee, and
+where it lives:
 
 - Every unexpected exception in a runner faults the job before the error surfaces:
   `run_prompt_job` / `run_chat_job` catch `Exception` and submit a `generation_error`
@@ -359,9 +349,8 @@ worker's guarantee, and where it lives:
 What the worker **PUTs** to `PUT /api/v2/workers/{id}` (`worker_modify`,
 `horde_client.py`): only these fields, and only the ones that differ from `None` —
 `maintenance`, `maintenance_msg`, `info`, `name`, `team`. It requires at least one field
-(`ValueError` otherwise). What it **never PUTs**: `paused` — that field is mods-only (the
-client deliberately omits it; as of the swagger snapshot in docs/, `ModifyWorkerInput`
-marks it "(Mods only)").
+(`ValueError` otherwise). What it **never PUTs**: `paused` — that field is mods-only
+(`ModifyWorkerInput` marks it "(Mods only)").
 
 Where PUTs happen:
 
@@ -375,9 +364,8 @@ Where PUTs happen:
   name and reloads the card.
 
 **Delete**: `DELETE /api/v2/workers/{id}` (`worker_delete`). The supervisor requires the
-user to type the worker's exact name first (`delete_worker(confirm_name=...)` — rule G12,
-"destructive surprises need confirmation"). As of the swagger snapshot in docs/, the
-endpoint deletes the worker **and its statistics**, is unrecoverable, and is limited to the
+user to type the worker's exact name first (`delete_worker(confirm_name=...)`). Deleting
+removes the worker **and its statistics**, is unrecoverable, and is limited to the
 worker's owner and an admin; deleting does not affect the kudos already generated.
 
 **Moderator messages**: `GET /api/v2/workers/messages` polled with `validity=active`

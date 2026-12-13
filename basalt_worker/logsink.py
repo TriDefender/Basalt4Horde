@@ -1,10 +1,10 @@
-"""The rotating file log behind the redaction filter (plan §3.5, D11).
+"""The rotating file log behind the redaction filter.
 
 Everything the runtime wants read is published on the bus as a ``LogEvent``; the interface keeps
 its own in-memory ring of them. This module is the second destination: a rotating file in the
 user's log directory. Every line passes :func:`redact` first — an API key or an authorization
 header is replaced where it is named, and the key values this process knows disappear wherever
-they occur — so a secret that slips into a message is never written to disk (G2).
+they occur — so a secret that slips into a message is never written to disk.
 """
 
 from __future__ import annotations

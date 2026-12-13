@@ -1,7 +1,7 @@
 """Pydantic settings models for the worker.
 
-Identity is deliberately absent: no field may change the bridge agent (G3) and no field
-holds an API key (G2) — keys live in ``secrets.toml`` or environment variables (plan D10).
+Identity is deliberately absent: no field may change the bridge agent and no field
+holds an API key — keys live in ``secrets.toml`` or environment variables.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from basalt_worker import constants
 
 _MODEL_CONFIG = ConfigDict(extra="forbid", validate_assignment=True)
-_FORBIDDEN_NAME_PARTS = ("colab", "tpu", "google")  # horde rejects these in worker names (plan 1.2.1 F9)
+_FORBIDDEN_NAME_PARTS = ("colab", "tpu", "google")  # horde rejects these in worker names
 
 
 def _random_worker_name() -> str:
@@ -44,7 +44,7 @@ class HordeSettings(BaseModel):
 
 
 class WorkerSettings(BaseModel):
-    """Worker identity, generation policy and the stop/maintenance behaviour (plan D7)."""
+    """Worker identity, generation policy and stop/maintenance behaviour."""
 
     model_config = _MODEL_CONFIG
 
@@ -61,7 +61,7 @@ class WorkerSettings(BaseModel):
     @field_validator("name")
     @classmethod
     def _check_name(cls, value: str) -> str:
-        """Enforce the horde's worker-name rules: 5..100 chars, no colab/tpu/google (F9)."""
+        """Enforce the horde's worker-name rules: 5..100 chars, no colab/tpu/google."""
         if not 5 <= len(value) <= 100:
             raise ValueError("worker name must be 5 to 100 characters long")
         lowered = value.lower()
@@ -91,7 +91,7 @@ class CardOverrideSettings(BaseModel):
 
 
 class EngineSettings(BaseModel):
-    """Basalt engine connection and managed-mode launch options (plan G7)."""
+    """Basalt engine connection and managed-mode launch options."""
 
     model_config = _MODEL_CONFIG
 
@@ -131,7 +131,7 @@ class AdapterSettings(BaseModel):
 
 
 class UiSettings(BaseModel):
-    """Interface preferences; prompt visibility defaults to off for privacy (plan G11)."""
+    """Interface preferences; prompt visibility defaults to off for privacy."""
 
     model_config = _MODEL_CONFIG
 

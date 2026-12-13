@@ -3,7 +3,7 @@
 Each advertised value carries its provenance (engine | probe | horde | user | default) so the
 Model card pane can show where it came from. Every chat capability is gated on what the engine
 was actually observed to support, because the horde routes strictly by these declarations and a
-wrong declaration turns into faults and lost kudos (plan §3.2, decision D6).
+wrong declaration turns into faults and lost kudos.
 """
 
 from __future__ import annotations
@@ -46,9 +46,6 @@ GRAMMAR_GATED_FEATURES: frozenset[str] = frozenset(
 
 HORDE_MAX_LENGTH = 16384
 HORDE_MAX_THREADS = 50
-HORDE_MIN_CONTEXT = 80
-HORDE_MAX_CONTEXT = 1_048_576
-CONTEXT_HEADROOM = 256
 AUTO_LENGTH_CAP = 16384
 
 DEFAULT_IMAGE_TRANSPORTS: tuple[str, ...] = ("url", "base64", "messages_url")
@@ -231,7 +228,7 @@ def suggest_model_names(engine_id: str | None, known_models: Iterable[str], limi
 
     Names are scored by the summed length of shared lower-case alphanumeric tokens, plus a
     bonus when one normalised name contains the other; ties prefer the shorter name. A horde
-    reference name close to the engine's own id is the easiest honest fix for the unknown-name
+    reference name close to the engine's own id is the simplest fix for the unknown-name
     kudos penalty.
     """
     if not engine_id or limit <= 0:

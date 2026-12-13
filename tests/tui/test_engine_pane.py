@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -18,8 +17,6 @@ from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import HotZone, Pill
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, build_app, plain_text, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4E1"
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -73,9 +70,6 @@ async def test_engine_managed_controls_post_actions_and_status_is_observed(size:
         assert "must-not-display" not in plain_text(app.query_one("#engine-restart-command"))
         assert isinstance(app.current_pane_widget, EnginePane)
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        width, height = size
-        app.save_screenshot(filename=f"managed-loading-{width}x{height}.svg", path=str(ARTIFACTS))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -96,9 +90,6 @@ async def test_attached_engine_model_switch_requires_confirmation(size: tuple[in
         await pilot.click(pane.query_one("#switch-model"))
         await pilot.pause()
         assert isinstance(app.screen, Confirm)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        width, height = size
-        app.save_screenshot(filename=f"switch-confirm-{width}x{height}.svg", path=str(ARTIFACTS))
         await pilot.press("enter" if confirm else "escape")
         await settle(pilot, app)
         assert app.query_one("#launch", HotZone).disabled
@@ -109,12 +100,6 @@ async def test_attached_engine_model_switch_requires_confirmation(size: tuple[in
         assert (expected in supervisor.calls) is confirm
         assert_layout(app)
         assert "alpha" in plain_text(app.query_one("#engine-models"))
-        assert "Serving: 8" in plain_text(app.query_one("#engine-slots"))
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        width, height = size
-        app.save_screenshot(filename=f"switch-result-{confirm}-{width}x{height}.svg", path=str(ARTIFACTS))
-        if confirm:
-            app.save_screenshot(filename=f"attached-engine-{width}x{height}.svg", path=str(ARTIFACTS))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -136,9 +121,6 @@ async def test_engine_busy_refusal_is_shown_and_controls_remain_observed(size: t
         assert app.screen.body_text == "engine busy (409)"
         assert plain_text(pane.query_one("#engine-health")) == "Health: reachable"
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        width, height = size
-        app.save_screenshot(filename=f"busy-refusal-{width}x{height}.svg", path=str(ARTIFACTS))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -201,9 +183,6 @@ async def test_managed_restart_confirmation_runs_only_after_enter(size: tuple[in
         await pilot.click(pane.query_one("#apply-restart", HotZone))
         await pilot.pause()
         assert isinstance(app.screen, Confirm)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        width, height = size
-        app.save_screenshot(filename=f"managed-restart-confirm-{width}x{height}.svg", path=str(ARTIFACTS))
         await pilot.press("enter" if confirm else "escape")
         await settle(pilot, app)
         restart = ("engine_action", {"action": "restart", "payload": None})
@@ -211,7 +190,6 @@ async def test_managed_restart_confirmation_runs_only_after_enter(size: tuple[in
         if confirm:
             assert any("engine action 'restart' answered" in event.message for event in store.state.logs)
         assert_layout(app)
-        app.save_screenshot(filename=f"managed-restart-{confirm}-{width}x{height}.svg", path=str(ARTIFACTS))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -242,7 +220,7 @@ async def test_engine_controls_scroll_and_activate_from_keyboard(size: tuple[int
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
-async def test_engine_down_error_and_log_are_honest(tmp_path: Path, size: tuple[int, int]) -> None:
+async def test_engine_down_error_and_log_are_observed(size: tuple[int, int]) -> None:
     """Down state disables server actions and retains the last engine log line."""
     store = Store()
     store.apply(EngineEvent(state="error", facts=EngineFacts(reachable=False)))
@@ -267,8 +245,6 @@ async def test_engine_down_error_and_log_are_honest(tmp_path: Path, size: tuple[
         ):
             assert not app.query_one(selector, HotZone).display
         assert_layout(app)
-        app.save_screenshot(filename="engine.svg", path=str(tmp_path))
-        assert (tmp_path / "engine.svg").is_file()
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])

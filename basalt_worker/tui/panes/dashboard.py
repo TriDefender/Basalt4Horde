@@ -4,7 +4,7 @@ Everything shown is read from the handed-over :class:`~basalt_worker.tui.store.U
 four clickable status cards (worker, engine, kudos, this worker's standing on the horde),
 the start/stop gesture, the newest ten jobs as one-click rows into the Jobs pane, and the
 active alerts with their dismiss buttons. The horde card is this worker's record, not the
-horde's own load (G21). Acting is by message only:
+horde's own load. Acting is by message only:
 :class:`~basalt_worker.tui.messages.PaneOpen` for navigation,
 :class:`~basalt_worker.tui.messages.WorkerStart` /
 :class:`~basalt_worker.tui.messages.WorkerStop` (the shell confirms a stop),
@@ -279,7 +279,7 @@ class DashboardPane(Pane):
     def _kudos_card(self, state: UiState) -> tuple[str, str, str]:
         """The kudos card: the session total and its per-hour rate with the job counters."""
         session = state.session
-        value = _number(session.get("kudos_total") if isinstance(session, dict) else None)
+        value = _number(session.get("kudos_total"))
         hint = (
             f"{_number(session.get('kudos_per_job'))} kudos/job · {_number(session.get('kudos_per_hour'))} kudos/hr"
             f" · {_number(session.get('jobs_submitted'))} jobs"
@@ -288,7 +288,7 @@ class DashboardPane(Pane):
         return "Kudos", value, hint
 
     def _horde_card(self, state: UiState) -> tuple[str, str, str]:
-        """This worker's standing on the horde, not the horde's own load (G21).
+        """This worker's standing on the horde, not the horde's own load.
 
         The value is the kudos the horde has recorded for this worker (``kudos_rewards``
         on ``WorkerDetails``). The hint is a mode that stops this worker getting jobs,

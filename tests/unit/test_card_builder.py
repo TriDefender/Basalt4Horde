@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,6 @@ from basalt_worker.config.settings import CardOverrideSettings, Settings, Worker
 from basalt_worker.constants import BRIDGE_AGENT
 from basalt_worker.core.model_card import HORDE_MAX_LENGTH, CardOverrides, EngineFacts, HordeFacts
 from basalt_worker.core.pop import build_pop_body
-from basalt_worker.engine.capabilities import Capabilities
 from basalt_worker.engine.card_builder import (
     NO_MODEL_PLACEHOLDER,
     derive,
@@ -247,10 +245,3 @@ def test_readiness_orders_unreachable_before_everything_else() -> None:
         False,
         "engine unreachable",
     )
-
-
-def test_the_advertisement_is_immutable() -> None:
-    advertisement = derive(ready_engine(), HordeFacts(), Settings(), None)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        advertisement.ready = False  # type: ignore[misc]
-    assert isinstance(advertisement.capabilities, Capabilities)

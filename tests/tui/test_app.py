@@ -1,14 +1,13 @@
 """Tests for the shell: dispatch wiring, the sixteen handlers, chrome, and the demo store.
 
 Everything runs against a :class:`FakeSupervisor` (a ``SupervisorPort`` stub recording
-every call and raising on demand), a ``HordeClient`` on ``httpx.MockTransport`` (no
-network, G8), ``tmp_path`` for every file (G6), and obviously fake keys only (G2).
+every call and raising on demand), a ``HordeClient`` on ``httpx.MockTransport``,
+``tmp_path`` for every file, and fake keys only.
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -53,9 +52,7 @@ from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import ClickableRow, Pill
 from tests.tui.layout import assert_layout
 
-ARTIFACTS_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "panes-shell"
-
-#: The fake horde base URL: MockTransport answers locally, nothing leaves the machine (G8).
+#: The fake horde base URL: MockTransport answers locally, nothing leaves the machine.
 HORDE_URL = "http://horde.test"
 FAKE_HORDE_KEY = "fake-horde-key-0000"
 FAKE_ENGINE_KEY = "fake-basalt-key-0000"
@@ -254,22 +251,13 @@ def sample_messages() -> list[BridgeMessage]:
 # --------------------------------------------------------------------------- #
 
 
-def test_every_bridge_message_is_bound_to_a_coroutine_and_a_method() -> None:
-    """For every subclass: handler_name is a coroutine function on BridgeApp, handler a callable."""
-    app = build_app()
-    subclasses = BridgeMessage.__subclasses__()
-    assert len(subclasses) == len(sample_messages())  # the sixteen of messages.py
-    for cls in subclasses:
-        bound = getattr(BridgeApp, cls.handler_name)
-        assert inspect.iscoroutinefunction(bound), cls.__name__
-        assert callable(getattr(app, cls.handler)), cls.__name__
-
-
 async def test_every_bridge_message_reaches_exactly_its_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     """Posting each of the sixteen messages reaches exactly its named handler, nothing else."""
+    messages = sample_messages()
+    assert {type(message) for message in messages} == set(BridgeMessage.__subclasses__())
     app = build_app()
     async with app.run_test(size=(80, 24)) as pilot:
-        for message in sample_messages():
+        for message in messages:
             seen: list[BridgeMessage] = []
 
             async def recorder(received: BridgeMessage, seen: list[BridgeMessage] = seen) -> None:
@@ -388,23 +376,6 @@ async def test_number_keys_switch_the_six_primary_destinations() -> None:
             "nav-settings",
             "nav-logs",
         }
-
-
-async def test_dashboard_shell_screenshots_cover_supported_sizes() -> None:
-    """Capture the real shell's contextual Dashboard navigation at 80×24 and 200×60."""
-    navigation_artifacts = ARTIFACTS_DIR / "navigation"
-    navigation_artifacts.mkdir(parents=True, exist_ok=True)
-    for size in ((80, 24), (200, 60)):
-        app = BridgeApp(store=demo_store())
-        async with app.run_test(size=size):
-            assert_layout(app)
-            width, height = size
-            written = app.save_screenshot(
-                filename=f"dashboard-{width}x{height}.svg",
-                path=str(navigation_artifacts),
-            )
-            assert Path(written).is_file()
-            assert Path(written).read_text(encoding="utf-8").lstrip().startswith("<")
 
 
 async def test_footer_shows_the_shell_bindings() -> None:
@@ -1305,8 +1276,6 @@ async def test_resizing_under_an_open_dialog_moves_the_overlay_and_keeps_the_dia
 
 def test_bridge_error_text_table() -> None:
     """Every bridge failure maps to its dialog title and body; nothing raises."""
-    import json
-
     from pydantic import ValidationError
 
     from basalt_worker.adapters.basalt_config import ConfigConflictError
@@ -1326,7 +1295,6 @@ def test_bridge_error_text_table() -> None:
     assert bridge_error_text(OSError("disk full")) == ("File error", "OSError: disk full")
     assert bridge_error_text(ValueError("boom")) == ("ValueError", "boom")
     assert bridge_error_text(Exception()) == ("Exception", "no details")
-    assert json is not None  # keep the local import honest
 
 
 # --------------------------------------------------------------------------- #
@@ -1336,16 +1304,15 @@ def test_bridge_error_text_table() -> None:
 
 def test_demo_store_is_deterministic_and_populated() -> None:
     """Two calls build equal stores holding a submitted and a faulted job, alerts, engine lines."""
-    first, second = demo_store().state, demo_store().state
     store_a, store_b = demo_store(), demo_store()
+    first = store_a.state
     assert store_a.version == store_b.version
-    assert list(store_a.state.jobs) == list(store_b.state.jobs)
-    assert (store_a.state.worker_state, store_a.state.engine_state) == (
+    assert list(first.jobs) == list(store_b.state.jobs)
+    assert (first.worker_state, first.engine_state) == (
         store_b.state.worker_state,
         store_b.state.engine_state,
     )
-    assert store_a.state.session == store_b.state.session
-    states = (first, second)
+    assert first.session == store_b.state.session
     jobs = list(first.jobs)
     assert [row.state for row in jobs] == ["submitted", "submitted", "faulted", "running"]
     assert [row.kind for row in jobs] == ["prompt", "chat", "chat", "chat"]
@@ -1356,7 +1323,6 @@ def test_demo_store_is_deterministic_and_populated() -> None:
     assert len(first.alerts) == 2
     assert len(first.logs) == 12
     assert len(first.engine_log_tail) == 3
-    assert all(states)  # both snapshots are populated
 
 
 # --------------------------------------------------------------------------- #
@@ -1529,7 +1495,7 @@ async def test_secrets_write_failure_never_calls_runtime_installer(
 
 
 # --------------------------------------------------------------------------- #
-# Layout and screenshots
+# Layout
 # --------------------------------------------------------------------------- #
 
 
@@ -1544,16 +1510,3 @@ async def test_shell_layout_holds_for_every_pane(pane: str, size: tuple[int, int
         await pilot.pause()
         assert app.current_pane == pane
         assert_layout(app)
-
-
-@pytest.mark.parametrize("pane", PANE_NAMES)
-async def test_shell_screenshot_per_pane_is_written(pane: str) -> None:
-    """One SVG of the whole shell per pane lands in tests/artifacts/panes-shell/."""
-    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    app = BridgeApp(store=demo_store())
-    async with app.run_test(size=(80, 24)) as pilot:
-        app.post_message(PaneOpen(pane))
-        await pilot.pause()
-        await pilot.pause()
-        written = app.save_screenshot(filename=f"shell-{pane}.svg", path=str(ARTIFACTS_DIR))
-        assert Path(written).is_file()

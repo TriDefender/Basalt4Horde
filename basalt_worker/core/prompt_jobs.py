@@ -60,7 +60,7 @@ def build_raw_request(
 
     `prompt` is the already-adapted prompt and always wins over `payload["prompt"]`;
     `seed` is the worker's own choice and must land in 1..2**31 - 1 (ValueError
-    otherwise); `max_length` is clamped to 1..`max_length_cap` (80 when unset). The
+    otherwise); `max_length` is clamped to 1..`max_length_cap` (80 when unset).
     A value past the engine's range is clipped to that bound (top_k above 64 becomes 64,
     below 1 becomes 1). Optional samplers that stay on and have no top_k get top_k 64,
     because a missing top_k is 0 to the engine and that combination faults. They are

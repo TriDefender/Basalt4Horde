@@ -1,14 +1,12 @@
 """Tests for the Jobs pane: the table, the filter, the detail, the privacy-gated prompt text.
 
 Everything runs inside the real shell (``BridgeApp``) against the :class:`FakeSupervisor`
-from ``tests.tui/test_app.py`` — no runtime, no network (G8), no machine paths (G2/G6).
-The privacy rule is pinned hard: while ``state.privacy_show_prompts`` is off, the pane never
+from ``tests.tui/test_app.py``. While ``state.privacy_show_prompts`` is off, the pane never
 calls ``app.job_text`` (the fake records every ``job_payload`` call, and there must be none).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,8 +22,6 @@ from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import ClickableRow, HotZone
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, demo_settings, plain_text, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "panes"
 
 
 def build_app(supervisor: FakeSupervisor | None = None, store: Store | None = None) -> tuple[BridgeApp, FakeSupervisor]:
@@ -520,27 +516,3 @@ async def test_layout_at_the_two_sizes_with_the_demo_and_the_empty_store() -> No
             async with app.run_test(size=size) as pilot:
                 await open_jobs(pilot, app)
                 assert_layout(app)
-
-
-# --------------------------------------------------------------------------- #
-# Screenshot
-# --------------------------------------------------------------------------- #
-
-
-async def test_screenshot_at_200x60() -> None:
-    """One populated SVG of the pane at 200×60, with a selection and prompts shown."""
-    app, fake = build_app()
-    async with app.run_test(size=(200, 60)) as pilot:
-        await open_jobs(pilot, app)
-        fake.shown = True
-        fake.payloads["job-chat-1"] = {
-            "kind": "chat",
-            "messages": [{"role": "user", "content": "Say something short."}],
-        }
-        await pilot.click("#privacy")
-        await settle(pilot, app)
-        await pilot.click("#job-job-chat-1")
-        await settle(pilot, app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename="jobs.svg", path=str(ARTIFACTS))
-        assert (ARTIFACTS / "jobs.svg").is_file()

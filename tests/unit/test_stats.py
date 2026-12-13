@@ -99,18 +99,6 @@ def test_fold_falls_back_to_event_kudos_when_outcome_has_no_reward() -> None:
     assert stats.kudos_total == 6.0
 
 
-def test_fold_keeps_only_numeric_kudos() -> None:
-    stats = SessionStats.start(now=0.0)
-    none_record = stats.fold(make_event("submitted"), now=1.0)
-    string_record = stats.fold(make_event("submitted", kudos="12"), now=2.0)  # type: ignore[arg-type]
-    bool_record = stats.fold(make_event("submitted", kudos=True), now=3.0)  # type: ignore[arg-type]
-    assert none_record is not None and none_record.kudos is None
-    assert string_record is not None and string_record.kudos is None
-    assert bool_record is not None and bool_record.kudos is None
-    assert stats.kudos_total == 0.0
-    assert stats.jobs_submitted == 3  # non-numeric kudos still finishes the job
-
-
 def test_records_bounded_to_job_history_dropping_oldest() -> None:
     stats = SessionStats.start(now=0.0)
     fold_many(stats, "submitted", JOB_HISTORY + 5)

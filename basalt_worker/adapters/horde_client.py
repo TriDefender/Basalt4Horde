@@ -1,6 +1,6 @@
-"""Async AI-Horde client for the text-worker API (plan §1.2, §4 W1G).
+"""Async AI-Horde client for the text-worker API.
 
-Every request carries the frozen bridge identity (``Client-Agent``/``User-Agent`` from
+Every request carries the bridge identity (``Client-Agent``/``User-Agent`` from
 ``basalt_worker.constants``) and the owner key in the ``apikey`` header. Non-2xx JSON
 responses raise :class:`HordeError` carrying the status, the horde return code ``rc`` and
 the human message; timeouts and transport failures raise ``HordeError(0, ...)`` so callers
@@ -24,7 +24,6 @@ _POP = f"{_API}/generate/text/pop"
 _SUBMIT = f"{_API}/generate/text/submit"
 _PROGRESS = f"{_API}/generate/text/progress"
 _WORKERS = f"{_API}/workers"
-_DELTA_LIMIT = 262144
 
 
 @dataclass(frozen=True)
@@ -121,7 +120,7 @@ class HordeClient:
         json_body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        """Send one request with the frozen identity headers; wrap transport failures."""
+        """Send one request with the bridge identity headers; wrap transport failures."""
         try:
             async with asyncio.timeout(self._deadline):
                 return await self._client.request(method, path, headers=self._headers, json=json_body, params=params)
@@ -135,13 +134,25 @@ class HordeClient:
         *,
         json_body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
-        expect_list: bool = False,
-    ) -> dict[str, Any] | list[Any]:
-        """Send and demand a 2xx; raise :class:`HordeError` from the body otherwise."""
+    ) -> dict[str, Any]:
+        """Send and demand a 2xx JSON object; raise :class:`HordeError` otherwise."""
         response = await self._send(method, path, json_body=json_body, params=params)
         if not 200 <= response.status_code < 300:
             _raise(response)
-        return _json_body(response, expect_list=expect_list)
+        return _json_object(response)
+
+    async def _send_ok_list(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Send and demand a 2xx JSON list of objects; raise :class:`HordeError` otherwise."""
+        response = await self._send(method, path, params=params)
+        if not 200 <= response.status_code < 300:
+            _raise(response)
+        return _json_list(response)
 
     async def pop(self, body: dict[str, Any]) -> PopResult:
         """Ask for a text job; a response without a truthy ``id`` means "no job now"."""
@@ -163,7 +174,7 @@ class HordeClient:
         response = await self._send("POST", _SUBMIT, json_body=body)
         status = response.status_code
         if 200 <= status < 300:
-            reward = _json_body(response).get("reward")
+            reward = _json_object(response).get("reward")
             if isinstance(reward, (int, float)) and not isinstance(reward, bool):
                 return float(reward)
             return None
@@ -183,14 +194,14 @@ class HordeClient:
         response = await self._send("POST", _PROGRESS, json_body=body)
         status = response.status_code
         if status == 200:
-            payload = _json_body(response)
+            payload = _json_object(response)
             return ProgressAck(
                 status=200,
-                accepted_seq=payload.get("accepted_seq"),
+                accepted_seq=_opt_int(payload.get("accepted_seq")),
                 cancelled=bool(payload.get("cancelled")),
             )
         if status == 409:
-            return ProgressAck(status=409, expected_seq=_json_body(response).get("expected_seq"))
+            return ProgressAck(status=409, expected_seq=_opt_int(_json_object(response).get("expected_seq")))
         return ProgressAck(status=status)
 
     async def workers_mine(self, limit: int = 100, cursor: str | None = None, **filters: str) -> dict:
@@ -198,7 +209,7 @@ class HordeClient:
         params: dict[str, Any] = {"limit": limit, **filters}
         if cursor is not None:
             params["cursor"] = cursor
-        page = dict(await self._send_ok("GET", f"{_WORKERS}/mine", params=params))
+        page = await self._send_ok("GET", f"{_WORKERS}/mine", params=params)
         rows = page.get("workers", [])
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise HordeError(200, None, "invalid workers list")
@@ -207,7 +218,7 @@ class HordeClient:
     async def worker_get(self, ref: str, *, by_name: bool = False) -> dict:
         """Fetch one worker by id, or by its globally unique name."""
         path = f"{_WORKERS}/name/{quote(ref, safe='')}" if by_name else f"{_WORKERS}/{quote(ref, safe='')}"
-        return dict(await self._send_ok("GET", path))
+        return await self._send_ok("GET", path)
 
     async def worker_modify(
         self,
@@ -234,11 +245,11 @@ class HordeClient:
         }
         if not body:
             raise ValueError("worker_modify requires at least one field")
-        return dict(await self._send_ok("PUT", f"{_WORKERS}/{quote(worker_id, safe='')}", json_body=body))
+        return await self._send_ok("PUT", f"{_WORKERS}/{quote(worker_id, safe='')}", json_body=body)
 
     async def worker_delete(self, worker_id: str) -> dict:
         """Delete a worker and its statistics; returns ``deleted_id``/``deleted_name``."""
-        return dict(await self._send_ok("DELETE", f"{_WORKERS}/{quote(worker_id, safe='')}"))
+        return await self._send_ok("DELETE", f"{_WORKERS}/{quote(worker_id, safe='')}")
 
     async def worker_messages(
         self,
@@ -254,30 +265,27 @@ class HordeClient:
             params["worker_id"] = worker_id
         if user_id is not None:
             params["user_id"] = user_id
-        body = await self._send_ok("GET", f"{_WORKERS}/messages", params=params, expect_list=True)
-        return [dict(entry) for entry in body] if isinstance(body, list) else []
+        return await self._send_ok_list("GET", f"{_WORKERS}/messages", params=params)
 
     async def find_user(self) -> dict:
         """Fetch the owner account (trust level drives the chat-stream deadline)."""
-        return dict(await self._send_ok("GET", f"{_API}/find_user"))
+        return await self._send_ok("GET", f"{_API}/find_user")
 
     async def performance(self) -> dict:
         """Fetch horde-wide performance counters."""
-        return dict(await self._send_ok("GET", f"{_API}/status/performance"))
+        return await self._send_ok("GET", f"{_API}/status/performance")
 
     async def modes(self) -> dict:
         """Fetch the horde-wide maintenance/invite/raid switches."""
-        return dict(await self._send_ok("GET", f"{_API}/status/modes"))
+        return await self._send_ok("GET", f"{_API}/status/modes")
 
     async def news(self) -> list[dict]:
         """Fetch horde news items."""
-        body = await self._send_ok("GET", f"{_API}/status/news", expect_list=True)
-        return [dict(entry) for entry in body] if isinstance(body, list) else []
+        return await self._send_ok_list("GET", f"{_API}/status/news")
 
     async def models(self, type_: str = "text") -> list[dict]:
         """Fetch active models, defaulting to the text ones."""
-        body = await self._send_ok("GET", f"{_API}/status/models", params={"type": type_}, expect_list=True)
-        return [dict(entry) for entry in body] if isinstance(body, list) else []
+        return await self._send_ok_list("GET", f"{_API}/status/models", params={"type": type_})
 
     async def heartbeat(self) -> bool:
         """True when the horde heartbeat answers 2xx; False on any status; only
@@ -286,17 +294,34 @@ class HordeClient:
         return 200 <= response.status_code < 300
 
 
-def _json_body(response: httpx.Response, *, expect_list: bool = False) -> dict[str, Any] | list[Any]:
-    """Reject gateway pages and wrong-shaped replies before they reach the runtime."""
-    if response.status_code == 204 and not response.content:
-        return [] if expect_list else {}
+def _opt_int(value: Any) -> int | None:
+    """Return ``value`` when it is an integer (not a bool), else ``None``."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _parse_json(response: httpx.Response) -> Any:
     try:
-        body = response.json()
+        return response.json()
     except ValueError as exc:
         raise HordeError(response.status_code, None, "invalid JSON response") from exc
-    if expect_list and isinstance(body, list) and all(isinstance(row, dict) for row in body):
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    """Reject gateway pages and non-object replies before they reach the runtime."""
+    if response.status_code == 204 and not response.content:
+        return {}
+    body = _parse_json(response)
+    if isinstance(body, dict):
         return body
-    if not expect_list and isinstance(body, dict):
+    raise HordeError(response.status_code, None, "unexpected response format")
+
+
+def _json_list(response: httpx.Response) -> list[dict[str, Any]]:
+    """Reject gateway pages and non-list replies before they reach the runtime."""
+    if response.status_code == 204 and not response.content:
+        return []
+    body = _parse_json(response)
+    if isinstance(body, list) and all(isinstance(row, dict) for row in body):
         return body
     raise HordeError(response.status_code, None, "unexpected response format")
 

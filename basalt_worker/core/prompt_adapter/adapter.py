@@ -4,8 +4,7 @@ Horde prompt jobs arrive in whatever instruct format the requester's frontend wr
 a ChatML dialect, Llama-3, ...). This reads a prompt with the adapter tables' opening markers,
 splits it into turns (keeping an unterminated last assistant turn as the prefill) and writes it
 again in the served model's own format - with the model's thinking switched off unless the
-request asks for it. The behaviour is ported from the legacy `prompt_adapter.py`; the marker
-tables are re-derived in our own schema (plan D9).
+request asks for it.
 
     prompt, budget, info = prepare(prompt, payload, max_length, default_budget)
 
@@ -168,7 +167,7 @@ def _starts(table: AdapterTable) -> list[tuple[str, str]]:
     out = [(table.roles[role]["start"], role) for role in ROLES if table.roles[role]["start"]]
     if table.assistant_generation:
         out.append((table.assistant_generation, "assistant"))
-    out += [(text.rstrip(), role) for text, role in list(out) if text != text.rstrip()]
+    out += [(text.rstrip(), role) for text, role in out if text != text.rstrip()]
     return sorted(out, key=lambda pair: -len(pair[0]))
 
 

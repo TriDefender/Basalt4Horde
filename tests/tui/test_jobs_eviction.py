@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,8 +13,6 @@ from basalt_worker.tui.store import Store
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, demo_settings, plain_text
 from tests.tui.test_jobs_pane import build_app, open_jobs, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4C" / "verification"
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -38,8 +35,6 @@ async def test_evicted_selected_job_does_not_fetch_or_show_its_prompt(size: tupl
         assert plain_text(prompt) == ""
         assert fake.named("job_payload") == []
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename=f"stale-{size[0]}x{size[1]}.svg", path=str(ARTIFACTS))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (200, 60)])
@@ -71,8 +66,6 @@ async def test_eviction_while_prompt_fetch_is_pending_discards_result(size: tupl
         assert prompt.display is False
         assert plain_text(prompt) == ""
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename=f"evicted-pending-{size[0]}x{size[1]}.svg", path=str(ARTIFACTS))
 
         release.set()
         await app.workers.wait_for_complete()
@@ -108,8 +101,6 @@ async def test_opt_out_while_prompt_fetch_is_pending_discards_result(size: tuple
         assert prompt.display is False
         assert plain_text(prompt) == ""
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename=f"optout-pending-{size[0]}x{size[1]}.svg", path=str(ARTIFACTS))
 
         release.set()
         await app.workers.wait_for_complete()

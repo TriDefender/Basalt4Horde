@@ -1,7 +1,7 @@
 """Engine facts: one gather over the Basalt HTTP surface, a state classifier and a change-driven watch.
 
 ``gather_facts`` folds ``/health``, ``/api/extra/version``, ``/v1/models`` and ``/v1/status``
-into an :class:`EngineFacts` (the model card's engine input, plan §3.2), classifies the
+into an :class:`EngineFacts` (the model card's engine input), classifies the
 engine state, and — only when the model architecture claims image input and a model is
 loaded — sends ONE tiny vision probe through a chat completion, optionally serialised by a
 shared lock so concurrent gathers never double-probe. ``state_of`` derives the same state
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from basalt_worker.adapters.basalt_client import BasaltClient
     from basalt_worker.engine.bus import EventBus
 
-#: Every state the engine watch can report (frozen catalogue, kept in sync with the UI pills).
+#: Every state the engine watch can report (kept in sync with the UI pills).
 ENGINE_STATES = ("unknown", "down", "starting", "loading", "ready", "asleep", "error")
 
 #: A 1×1 transparent PNG, base64-encoded: the smallest image that still parses as one.
@@ -43,7 +43,6 @@ async def gather_facts(
     client: BasaltClient,
     *,
     managed: bool = False,
-    config_max_running: int | None = None,
     more_samplers: bool | None = None,
     fit_max_tokens: bool | None = None,
     probe_vision: bool = True,
@@ -58,9 +57,7 @@ async def gather_facts(
     yet). Otherwise version (Basalt fingerprint), models (rows, chosen id, context,
     modalities) and status (load/sleep/grammar/concurrency/vision) are folded in — a probe
     call that fails classification simply leaves partial facts. ``managed`` and the config
-    flags are copied as given; ``config_max_running`` is accepted because the manager and
-    UI hand it over together with the rest, but :class:`EngineFacts` (frozen contract) has
-    no field for it yet. The vision probe runs only when the architecture claims image
+    flags are copied as given. The vision probe runs only when the architecture claims image
     input, probing is on and a model is loaded — and, when ``should_probe`` is given, only
     when that policy asks for it (consulted with the fresh facts; see :class:`EngineWatch`).
     """
@@ -118,9 +115,11 @@ async def _gather_version_models_status(client: BasaltClient, health: dict[str, 
         facts.model_id = chosen.get("id")
         model_status = chosen.get("status")
         facts.model_status = dict(model_status) if isinstance(model_status, dict) else None
-        meta = chosen.get("meta") if isinstance(chosen.get("meta"), dict) else {}
+        raw_meta = chosen.get("meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
         facts.n_ctx = meta.get("n_ctx") or health.get("max_context")
-        architecture = chosen.get("architecture") if isinstance(chosen.get("architecture"), dict) else {}
+        raw_arch = chosen.get("architecture")
+        architecture = raw_arch if isinstance(raw_arch, dict) else {}
         facts.input_modalities = tuple(architecture.get("input_modalities") or ()) or ("text",)
     facts.model_ids = tuple(str(row.get("id")) for row in rows if row.get("id") is not None)
     status = await _safe(client.status)
@@ -167,18 +166,18 @@ def _apply_status(body: dict[str, Any], facts: EngineFacts) -> None:
     facts.loading = bool(body.get("loading"))
     facts.asleep = bool(body.get("asleep"))
     facts.external_sleep = bool(body.get("external_sleep"))  # a held GPU: nothing may be sent until /wake
-    load = body.get("load") if isinstance(body.get("load"), dict) else {}
-    if "percent" in load:
-        facts.load_percent = load["percent"]
-    structured = body.get("structured_output") if isinstance(body.get("structured_output"), dict) else {}
-    if "constrained_decoding" in structured:
-        facts.constrained_decoding = structured["constrained_decoding"]
-    concurrency = body.get("concurrency") if isinstance(body.get("concurrency"), dict) else {}
-    serving = concurrency.get("serving")
+    raw_load = body.get("load")
+    if isinstance(raw_load, dict) and "percent" in raw_load:
+        facts.load_percent = raw_load["percent"]
+    raw_structured = body.get("structured_output")
+    if isinstance(raw_structured, dict) and "constrained_decoding" in raw_structured:
+        facts.constrained_decoding = raw_structured["constrained_decoding"]
+    raw_concurrency = body.get("concurrency")
+    serving = raw_concurrency.get("serving") if isinstance(raw_concurrency, dict) else None
     facts.concurrency = serving if isinstance(serving, int) and not isinstance(serving, bool) and serving > 0 else None
-    vision = body.get("vision") if isinstance(body.get("vision"), dict) else {}
-    if "enabled" in vision:
-        facts.vision_enabled = vision["enabled"]
+    raw_vision = body.get("vision")
+    if isinstance(raw_vision, dict) and "enabled" in raw_vision:
+        facts.vision_enabled = raw_vision["enabled"]
 
 
 def _row_status(row: dict[str, Any]) -> str | None:
@@ -217,7 +216,6 @@ class EngineWatch:
         interval: float = 2.0,
         bus: EventBus | None = None,
         managed: bool = False,
-        config_max_running: int | None = None,
         more_samplers: bool | None = None,
         fit_max_tokens: bool | None = None,
         launch_argv: tuple[str, ...] | None = None,
@@ -228,7 +226,6 @@ class EngineWatch:
         self._interval = interval
         self._bus = bus
         self._managed = managed
-        self._config_max_running = config_max_running
         self._more_samplers = more_samplers
         self._fit_max_tokens = fit_max_tokens
         self._launch_argv = launch_argv
@@ -292,7 +289,6 @@ class EngineWatch:
         facts, state, probe = await gather_facts(
             self._client,
             managed=self._managed,
-            config_max_running=self._config_max_running,
             more_samplers=self._more_samplers,
             fit_max_tokens=self._fit_max_tokens,
             probe_lock=self._probe_lock,

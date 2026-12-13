@@ -1,7 +1,7 @@
 """Platform directories for configuration and logs.
 
-All application files live under one config directory (plan D10/D16) so tests and
-portable installs can redirect everything with a single environment variable.
+All application files live under one config directory so tests and portable
+installs can redirect everything with a single environment variable.
 """
 
 from __future__ import annotations
@@ -67,15 +67,10 @@ def settings_path(directory: Path) -> Path:
 
 
 def secrets_path(directory: Path) -> Path:
-    """Return the secrets file inside ``directory`` (kept separate from settings, plan D10)."""
+    """Return the secrets file inside ``directory`` (kept separate from settings)."""
     return directory / "secrets.toml"
 
 
-def user_adapters_dir(directory: Path) -> Path:
-    """Return the user's instruct-adapter directory inside ``directory`` (not created here)."""
-    return directory / "adapters"
-
-
 def lock_path(directory: Path) -> Path:
-    """Return the single-instance PID lock file inside ``directory`` (plan D16)."""
+    """Return the single-instance PID lock file inside ``directory``."""
     return directory / "basalt-worker.lock"

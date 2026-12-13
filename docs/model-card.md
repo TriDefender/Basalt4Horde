@@ -34,7 +34,7 @@ the card** (`build_pop_body`, `core/pop.py`; the pop body never reads engine fac
 directly) and the job runners' `Capabilities` (`engine/capabilities.py`).
 
 **The one rule**: *never declare a capability the engine was not observed to have*
-(`build_card` docstring, plan D6). The horde routes strictly by these declarations, so a
+(`build_card` docstring). The horde routes strictly by these declarations, so a
 wrong declaration turns into faults and lost kudos. Overrides may lower declarations but
 never add a chat capability the engine facts contradict — the engine gates are applied to
 user-chosen feature sets too (`build_card`, `_chat_feature_set`).
@@ -135,7 +135,7 @@ verdict is the `probe` provenance), and the `vision` override is not `off`.
 **`prompt_overflow_refused`** — the bridge's claim that the engine *refuses* an oversized
 prompt instead of silently truncating. It is dropped when `engine.fit_max_tokens` is true
 — the engine was launched to clamp to fit (`fit-max-tokens`), so refusing is not what it
-does; forcing it `on` anyway keeps the card honest with the note *"engine clamps instead
+does; forcing it `on` anyway keeps the card accurate with the note *"engine clamps instead
 of refusing (fit-max-tokens)"*. `fit_max_tokens` is `None` = unknown, treated as off
 (`EngineFacts.fit_max_tokens`).
 
@@ -159,10 +159,9 @@ uses the matching configured limit, or 1 if neither value is known (see `docs/en
 The engine reports its model id; the horde only knows the names in its model reference
 (fetched by the monitor). An **unknown name is priced down by the horde** — the card's own
 note reads: *"unknown to the horde: uptime kudos x0.5, priced as a 2.7B model"*
-(`_NOTE_MODEL_UNKNOWN` in `core/model_card.py`). That multiplier is horde-side knowledge
-recorded in this note, not a fact in the swagger snapshot, and is unverified against the
-live horde; the mechanism (declare a reference name to avoid it) is why the suggestion
-machinery exists.
+(`_NOTE_MODEL_UNKNOWN` in `core/model_card.py`). That multiplier is Horde-side
+behaviour not documented in the swagger snapshot; declaring a known reference name
+avoids it, which is why the suggestion machinery exists.
 
 `advertised name ∈ known_models` → note *"listed in the horde's model reference"*.
 Otherwise `suggest_model_names` (`core/model_card.py`) proposes up to **5** horde reference

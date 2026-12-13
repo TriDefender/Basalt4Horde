@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -16,8 +15,6 @@ from basalt_worker.tui.panes.model_card import ModelCardPane
 from basalt_worker.tui.store import Store
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, settle
-
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "text-worker-toggle-removal"
 
 
 async def activate(pilot, app: BridgeApp, widget_id: str, *, click: bool = False) -> None:
@@ -191,8 +188,6 @@ async def test_typed_model_name_list_and_boolean_switch_are_saved(size: tuple[in
         await settle(pilot, app)
         assert app.settings.card.priority_usernames == ["alice", "bob"]
         assert priorities.region.height >= 3
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename=f"model-card-lower-form-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
 
         await activate(pilot, app, "card-override-chat_jobs")
         await settle(pilot, app)
@@ -231,8 +226,6 @@ async def test_image_worker_fields_are_absent_from_model_card_controls_and_displ
                 assert abs(apply.width - auto.width) <= 1
                 assert abs(field.width - 4 * apply.width) <= 4
             assert not pane.query("#card-input-require_upfront_kudos")
-            ARTIFACTS.mkdir(parents=True, exist_ok=True)
-            app.save_screenshot(filename=f"no-image-switches-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
 
 
 async def test_override_toggle_and_reset_are_shell_messages_at_both_sizes() -> None:
@@ -256,8 +249,6 @@ async def test_override_toggle_and_reset_are_shell_messages_at_both_sizes() -> N
                 )
             )
             await settle(pilot, app)
-            ARTIFACTS.mkdir(parents=True, exist_ok=True)
-            app.save_screenshot(filename=f"model-card-{size[0]}x{size[1]}.svg", path=ARTIFACTS)
             await activate(pilot, app, "card-auto-max_length")
             await settle(pilot, app)
             assert app.settings.card.max_length is None
@@ -265,7 +256,6 @@ async def test_override_toggle_and_reset_are_shell_messages_at_both_sizes() -> N
             assert not isinstance(app.screen, ErrorDialog)
             await activate(pilot, app, "card-reset")
             await settle(pilot, app)
-            app.save_screenshot(filename=f"model-card-{size[0]}x{size[1]}-preview.svg", path=ARTIFACTS)
 
 
 async def test_invalid_override_is_rejected_then_recovered() -> None:

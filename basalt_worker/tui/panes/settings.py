@@ -11,7 +11,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.markup import escape
 from textual.widgets import Button, Collapsible, Input, Static
-from textual.worker import Worker, WorkerCancelled, get_current_worker
+from textual.worker import Worker, get_current_worker
 
 from basalt_worker.config.settings import Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
@@ -236,8 +236,6 @@ class SettingsPane(Pane):
                 commit_state=set_commit_state,
             )
         except asyncio.CancelledError:
-            result.update("Cancelled; key was not saved.")
-        except WorkerCancelled:
             result.update("Cancelled; key was not saved.")
         except (ValueError, ValidationError, SettingsError, OSError, WorkerRefused) as exc:
             result.update(f"Key not saved: {escape(str(exc))}")

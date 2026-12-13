@@ -1,4 +1,4 @@
-"""The composition root: the one place the runtime's parts are built and run together (plan §3.5).
+"""The composition root: builds and runs the runtime components together.
 
 :func:`build_runtime` wires the engine supervisor, the horde monitor and the worker supervisor
 exactly as their ports describe them — the clients, the engine key, the single-instance lock —

@@ -5,7 +5,7 @@ Everything the bridge needs from the engine lives here: plain probes
 SSE token streams (OpenAI chat completions and KoboldCpp raw generate) and a
 single error classifier so callers only ever see ``BasaltError(status, kind)``.
 HTTP statuses are classified, never raised, for streams; plain probes raise.
-Base URL and API key are constructor arguments (G7 generic); no network is
+Base URL and API key are constructor arguments; no network is
 touched in tests because a transport can be injected (``httpx.MockTransport``).
 """
 
@@ -428,7 +428,8 @@ class BasaltClient:
             body["chat_template_kwargs"] = chat_template_kwargs
         if reasoning_effort is not None:
             body["reasoning_effort"] = reasoning_effort
-        result: Any = await self._request_json("POST", "/apply-template", json_body=body)
-        if not isinstance(result, dict) or not isinstance(result.get("prompt"), str):
+        result: dict[str, Any] = await self._request_json("POST", "/apply-template", json_body=body)
+        prompt = result.get("prompt")
+        if not isinstance(prompt, str):
             raise BasaltError(200, "http")
-        return result["prompt"]
+        return prompt

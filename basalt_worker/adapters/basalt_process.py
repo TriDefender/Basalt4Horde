@@ -1,13 +1,13 @@
 """Managed engine process: launch plan, subprocess spawn and the graceful stop ladder.
 
-The bridge can own the Basalt server process (managed mode, plan §3.3): this module builds
-the command line from settings (G7 — binary, config, URL, interpreter and work dir are all
+The bridge can own the Basalt server process (managed mode): this module builds
+the command line from settings (binary, config, URL, interpreter and work dir are all
 arguments), spawns it with merged stdout/stderr piped into a line queue, and stops it
 politely and safely — graceful group signal first, then terminate, then kill, then a wait
 for the server port to stop accepting so a follow-up start never fights a lingering
-listener (G12). Binary discovery follows plan §1.3: explicit setting → ``PATH`` → None.
+listener. Binary discovery checks an explicit setting, then ``PATH``, else None.
 
-Secrets (G2): the API key is never part of a ``LaunchPlan``; ``EngineManager.start``
+Secrets: the API key is never part of a ``LaunchPlan``; ``EngineManager.start``
 writes it to ``work_dir/KEY_FILE_NAME`` (mode 0o600 where the OS honours it) only for the
 lifetime of the engine and deletes it again on stop or on spawn failure.
 """
@@ -33,7 +33,7 @@ KEY_FILE_NAME = "basalt-api-key"
 
 WINDOWS = sys.platform == "win32"
 
-#: Basalt's default listen port (plan §1.3); the ``--port`` flag is only added when the URL differs.
+#: Basalt's default listen port; the ``--port`` flag is only added when the URL differs.
 DEFAULT_PORT = 8080
 #: Seconds between "is the port closed yet?" polls while stopping.
 PORT_POLL_INTERVAL = 0.25
@@ -65,7 +65,7 @@ class LaunchPlan:
 
 
 class ProcessHandle(Protocol):
-    """The child-process seam (D13): the real subprocess and test doubles both fit this shape."""
+    """The child-process seam: the real subprocess and test doubles both fit this shape."""
 
     pid: int
     lines: asyncio.Queue[str]
@@ -118,7 +118,7 @@ def build_launch_plan(
 
     Flags mirror Basalt's own CLI: ``--python`` only when given, ``--port`` only when the
     URL's port differs from Basalt's default, and ``--api-key-file`` pointing inside
-    ``work_dir`` — the key value itself never appears in the plan (G2). ``--more-samplers
+    ``work_dir`` — the key value itself never appears in the plan. ``--more-samplers
     on`` is always present: the horde sends those samplers, and the engine's flag is
     ``on``/``off`` (``true`` is rejected and the process would not start). The env merges
     over ``os.environ`` at spawn time.
@@ -288,7 +288,7 @@ class EngineManager:
 
         The key file is UTF-8, newline-free, mode 0o600 where the OS honours it, and is
         deleted on stop (a stale file from a crashed predecessor is removed here too, so
-        the key never outlives the engine — G2). Raises :class:`ProcessError` when an
+        the key never outlives the engine). Raises :class:`ProcessError` when an
         engine is already running or when the spawner fails (the fresh key file is then
         removed again).
         """
@@ -314,7 +314,7 @@ class EngineManager:
     async def stop(self) -> None:
         """Stop the engine gracefully and clean up; idempotent, never raises for a dead child.
 
-        Ladder (G12): graceful group signal, wait up to ``graceful_timeout``; still alive →
+        Ladder: graceful group signal, wait up to ``graceful_timeout``; still alive →
         terminate, wait 3 s; still alive → kill, wait 3 s. Then poll until the server port
         stops accepting (at most 10 s at 0.25 s intervals) so a follow-up start never fights
         a lingering listener. Finally the key file is deleted and the handle forgotten.
@@ -353,8 +353,6 @@ class EngineManager:
             os.write(fd, api_key.encode("utf-8"))
         finally:
             os.close(fd)
-        with suppress(OSError):
-            os.chmod(path, 0o600)  # a file that already existed keeps its old mode otherwise
 
     @staticmethod
     def _signal(handle: ProcessHandle, method: str) -> None:

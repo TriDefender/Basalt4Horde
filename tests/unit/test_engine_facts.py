@@ -72,9 +72,7 @@ async def test_loaded_model_gathers_ready_facts() -> None:
 async def test_managed_and_config_flags_are_copied_as_given() -> None:
     fake = FakeBasalt()
     async with fake.client() as client:
-        facts, _state, _probe = await gather_facts(
-            client, managed=True, config_max_running=8, more_samplers=True, fit_max_tokens=True
-        )
+        facts, _state, _probe = await gather_facts(client, managed=True, more_samplers=True, fit_max_tokens=True)
     assert facts.managed is True
     assert facts.more_samplers is True
     assert facts.fit_max_tokens is True

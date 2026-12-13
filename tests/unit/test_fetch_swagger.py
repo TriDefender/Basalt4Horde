@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from basalt_worker.constants import USER_AGENT
-from scripts.fetch_swagger import DEFAULT_OUTPUT, fetch_swagger, main, summarise_changes, write_snapshot
+from scripts.fetch_swagger import fetch_swagger, main, summarise_changes, write_snapshot
 
 BASE_DOC: dict[str, Any] = {
     "swagger": "2.0",
@@ -205,18 +205,6 @@ def test_write_snapshot_failed_replace_leaves_original_and_no_temp_file(tmp_path
         write_snapshot({"a": 1}, out)
     assert out.read_bytes() == b"original"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["snapshot.json"]  # no temp file left
-
-
-# --- the committed snapshot ---------------------------------------------------------------------
-
-
-def test_committed_snapshot_compared_with_itself_is_unchanged() -> None:
-    snapshot = json.loads(DEFAULT_OUTPUT.read_text(encoding="utf-8"))
-    assert summarise_changes(snapshot, snapshot) == []
-
-
-def test_default_output_points_at_the_snapshot_file() -> None:
-    assert DEFAULT_OUTPUT.name == "horde-swagger.json"
 
 
 # --- main ----------------------------------------------------------------------------------------

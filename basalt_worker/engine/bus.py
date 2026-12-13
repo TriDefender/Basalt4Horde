@@ -1,4 +1,4 @@
-"""Asynchronous event bus (plan §3.5): producers publish without ever waiting; one dispatcher delivers in order.
+"""Asynchronous event bus: producers publish without ever waiting; one dispatcher delivers in order.
 
 ``publish`` only enqueues; a dispatcher task is started lazily inside the first ``publish`` (a running loop exists
 there) and delivers each event to every subscriber sequentially, so each subscriber sees events in publication order.

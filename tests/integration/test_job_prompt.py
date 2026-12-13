@@ -1,4 +1,4 @@
-"""End-to-end prompt-job runner tests against the in-process fakes (plan §4 W2A).
+"""End-to-end prompt-job runner tests against the in-process fakes.
 
 Proves the submit shape, the KoboldAI output rules (output flags, stop backfill), the
 engine error ladder (overflow / more-samplers / top_k / grammar / 500 / transport), the
@@ -135,15 +135,14 @@ def raw_bodies(value: Rig) -> list[dict[str, Any] | None]:
 
 @pytest.fixture(autouse=True)
 def _pass_through_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep this file's jobs in passthrough mode: the rewriter and the template snapshot are
-    stubbed (``current()`` returns None), so no prompt is rendered with the engine's template
-    here — the bridge's own behaviour is covered by ``test_prompt_bridge.py``. Imported lazily
-    because that module imports this one's harness."""
-    from tests.integration.test_prompt_bridge import ensure_bridge_modules, no_snapshot
+    """Keep this file's jobs in passthrough mode (no template snapshot); template bridge is covered by test_prompt_bridge.py."""
+    from basalt_worker.engine import template_snapshot
 
-    _, snapshot = ensure_bridge_modules(monkeypatch)
-    monkeypatch.setattr(snapshot, "current", lambda client: None)
-    monkeypatch.setattr(snapshot, "refresh", no_snapshot)
+    async def no_snapshot(client: Any) -> None:
+        return None
+
+    monkeypatch.setattr(template_snapshot, "current", lambda client: None)
+    monkeypatch.setattr(template_snapshot, "refresh", no_snapshot)
 
 
 def _unreachable_basalt() -> BasaltClient:

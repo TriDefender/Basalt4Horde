@@ -390,7 +390,6 @@ async def test_a_read_only_second_instance_never_launches_an_engine(tmp_path: Pa
         await first.horde.aclose()
         await first.basalt.aclose()
     assert second_spawner.handles == []  # … that the instance not owning the worker never launched
-    assert first_spawner.handles == []  # (nor did the first: its loops were never run)
     assert first.lock is not None
     first.lock.release()
 

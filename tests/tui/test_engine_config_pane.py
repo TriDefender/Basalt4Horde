@@ -18,8 +18,6 @@ from basalt_worker.tui.panes.engine_config import EngineConfigPane
 from tests.tui.layout import assert_layout
 from tests.tui.test_app import FakeSupervisor, settle
 
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4E2" / "attempt2"
-ATTEMPT3_ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts" / "W4E2" / "attempt3"
 VALID_DOC = {
     "version": 2,
     "server": {"host": "127.0.0.1", "port": 8080, "more-samplers": "on"},
@@ -206,8 +204,6 @@ async def test_populated_config_editor_reloads_and_discards_cancelled_edits(tmp_
         assert json.loads(editor.text) == VALID_DOC
         assert json.loads(config_path.read_text(encoding="utf-8")) == VALID_DOC
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename="engine_config.svg", path=str(ARTIFACTS))
 
 
 async def test_choice_types_and_invalid_json_refused_before_overwrite(tmp_path: Path) -> None:
@@ -233,6 +229,38 @@ async def test_choice_types_and_invalid_json_refused_before_overwrite(tmp_path: 
         assert type(app.screen).__name__ == "ErrorDialog"
         assert path.read_bytes() == original
         assert not list(tmp_path.glob("*.bak-*"))
+
+
+async def test_grammar_field_is_explicit_on_off_only(tmp_path: Path) -> None:
+    """The grammar field offers only On/Off; an absent key shows no selection and stays absent."""
+    config_path = tmp_path / "grammar.json"
+    model = {key: value for key, value in VALID_DOC["models"][0].items() if key != "grammar"}
+    config_path.write_text(json.dumps({**VALID_DOC, "models": [model]}), encoding="utf-8")
+    app = make_app(config_dir=tmp_path)
+    async with app.run_test(size=(200, 60)) as pilot:
+        pane = await open_config_pane(pilot, app)
+        app.post_message(EngineConfigSelect(str(config_path)))
+        await pilot.pause()
+        labels = [str(widget.render()) for widget in pane.query("#config-form Static")]
+        assert "Accept GBNF constraints" in labels
+        assert list(pane.query("#choice-grammar-default")) == []
+        assert str(pane.query_one("#choice-grammar-on").render()).startswith("○")
+        assert str(pane.query_one("#choice-grammar-off").render()).startswith("○")
+
+        await click_scrolled(pilot, pane, "#save-config")
+        await settle(pilot, app)
+        assert "grammar" not in json.loads(config_path.read_text(encoding="utf-8"))["models"][0]
+
+        await click_scrolled(pilot, pane, "#choice-grammar-on")
+        await click_scrolled(pilot, pane, "#save-config")
+        await settle(pilot, app)
+        assert json.loads(config_path.read_text(encoding="utf-8"))["models"][0]["grammar"] is True
+
+        await click_scrolled(pilot, pane, "#choice-grammar-off")
+        await click_scrolled(pilot, pane, "#save-config")
+        await settle(pilot, app)
+        assert json.loads(config_path.read_text(encoding="utf-8"))["models"][0]["grammar"] is False
+        assert_layout(app)
 
 
 async def test_external_change_is_not_overwritten_and_save_as_is_available(tmp_path: Path) -> None:
@@ -360,27 +388,6 @@ async def test_structured_fields_edit_save_and_json_switch_on_real_shell(
         await pilot.pause()
         assert pane.query_one("#alias", Input).value == "edited-json"
         assert_layout(app)
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(
-            filename=f"engine-config-{size[0]}x{size[1]}-{'sidebar' if sidebar else 'direct'}.svg", path=str(ARTIFACTS)
-        )
-        (ARTIFACTS / "verification.json").write_text(
-            json.dumps(
-                {
-                    "structured_fields": [widget.id for widget in pane.query("#config-form Input")],
-                    "max_running_boundaries": [1, 64],
-                    "invalid_max_running_rejected": [0, 65, "four"],
-                    "raw_structured_round_trip": True,
-                    "attached_restart_guidance": True,
-                    "attached_apply_restart_control_hidden": True,
-                    "layout": "80x24",
-                    "network": "none",
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
 
 
 async def test_apply_restart_saves_before_confirm_and_never_restarts_after_cancel(tmp_path: Path) -> None:
@@ -401,10 +408,7 @@ async def test_apply_restart_saves_before_confirm_and_never_restarts_after_cance
         await click_scrolled(pilot, pane, "#config-apply-restart")
         await settle(pilot, app)
         assert isinstance(app.screen, Confirm)
-        port_at_cancel_prompt = json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"]
-        assert port_at_cancel_prompt == 5566
-        ATTEMPT3_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        app.save_screenshot(filename="managed-cancel-prompt.svg", path=str(ATTEMPT3_ARTIFACTS))
+        assert json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"] == 5566
         await pilot.press("escape")
         await settle(pilot, app)
         assert supervisor.restart_ports == []
@@ -415,28 +419,10 @@ async def test_apply_restart_saves_before_confirm_and_never_restarts_after_cance
         await click_scrolled(pilot, pane, "#config-apply-restart")
         await settle(pilot, app)
         assert isinstance(app.screen, Confirm)
-        port_at_confirm = json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"]
-        assert port_at_confirm == 5577
-        app.save_screenshot(filename="managed-confirm-before-restart.svg", path=str(ATTEMPT3_ARTIFACTS))
+        assert json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"] == 5577
         await pilot.press("enter")
         await settle(pilot, app)
         assert supervisor.restart_ports == [5577]
-        app.save_screenshot(filename="managed-after-restart.svg", path=str(ATTEMPT3_ARTIFACTS))
-        (ATTEMPT3_ARTIFACTS / "apply-restart.json").write_text(
-            json.dumps(
-                {
-                    "disk_port_at_cancel_prompt": port_at_cancel_prompt,
-                    "restart_calls_after_cancel": 0,
-                    "disk_port_at_confirm": port_at_confirm,
-                    "disk_port_observed_by_fake_restart": supervisor.restart_ports,
-                    "selected_config_filename": config_path.name,
-                    "sequence": ["EngineConfigSave succeeds", "restart confirmation", "confirm", "supervisor restart"],
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
 
 
 async def test_apply_restart_save_conflict_never_opens_restart_confirmation(tmp_path: Path) -> None:
@@ -467,23 +453,7 @@ async def test_apply_restart_save_conflict_never_opens_restart_confirmation(tmp_
         assert "Config changed on disk" in str(app.screen.query_one("#title", Static).render())
         assert not isinstance(app.screen, Confirm)
         assert supervisor.restart_ports == []
-        disk_port = json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"]
-        assert disk_port == 5002
-        ATTEMPT3_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        (ATTEMPT3_ARTIFACTS / "failed-save.json").write_text(
-            json.dumps(
-                {
-                    "external_disk_port": disk_port,
-                    "error_title": "Config changed on disk",
-                    "restart_confirmation_opened": False,
-                    "restart_calls": supervisor.restart_ports,
-                    "invalid_json_restart_calls": [],
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        assert json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"] == 5002
 
 
 async def test_apply_restart_write_error_never_restarts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -511,17 +481,3 @@ async def test_apply_restart_write_error_never_restarts(tmp_path: Path, monkeypa
         assert not isinstance(app.screen, Confirm)
         assert supervisor.restart_ports == []
         assert json.loads(config_path.read_text(encoding="utf-8"))["server"]["port"] == 8080
-        ATTEMPT3_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        (ATTEMPT3_ARTIFACTS / "write-failure.json").write_text(
-            json.dumps(
-                {
-                    "error": "simulated disk write failure",
-                    "disk_port": 8080,
-                    "restart_confirmation_opened": False,
-                    "restart_calls": supervisor.restart_ports,
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )

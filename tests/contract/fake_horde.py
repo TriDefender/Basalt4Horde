@@ -1,4 +1,4 @@
-"""In-process fake of the AI Horde text-worker endpoints (plan §4 W1G).
+"""In-process fake of the AI Horde text-worker endpoints.
 
 Served through :class:`httpx.MockTransport` so every later test runs the real
 :class:`~basalt_worker.adapters.horde_client.HordeClient` against it with no network.

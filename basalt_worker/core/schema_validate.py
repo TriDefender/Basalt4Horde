@@ -2,8 +2,8 @@
 
 The horde declares the `structured_output_enforced` chat feature only for strict
 `json_schema` response formats, so the bridge only needs the keywords a strict
-schema uses (plan §1.2). Unknown keywords are ignored, exactly as the legacy
-bridge did, and validation stops collecting errors after five.
+schema uses. Unknown keywords are ignored, and validation stops collecting errors
+after five.
 """
 
 from __future__ import annotations

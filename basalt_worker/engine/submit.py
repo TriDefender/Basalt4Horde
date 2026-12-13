@@ -1,4 +1,4 @@
-"""Submission retry for finished jobs (plan §3.5): network/5xx with back-off, permanent refusals at once.
+"""Submission retry for finished jobs: network/5xx with back-off, permanent refusals at once.
 
 The horde client makes ONE attempt per call, so a single hiccup — a dropped connection, a 429, a
 502 — would otherwise count as a dropped job (the horde puts a worker into maintenance after 20

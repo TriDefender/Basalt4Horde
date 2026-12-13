@@ -1,4 +1,4 @@
-"""Pop loop + runner pool (plan §3.5, D17): at most one pop per interval, up to ``threads()`` concurrent jobs.
+"""Pop loop + runner pool: at most one pop per interval, up to ``threads()`` concurrent jobs.
 
 The pool is pure asyncio plumbing and knows nothing about the horde or Basalt: the popper, the job runner, the
 thread count, the clock and the sleep function are all injected. ``run(pop)`` pops at most once per ``interval``
@@ -24,7 +24,7 @@ ErrorHandler = Callable[[BaseException], None]
 
 
 class Pool:
-    """One pop loop dispatching jobs to up to ``threads()`` concurrent runner tasks (D17)."""
+    """One pop loop dispatching jobs to up to ``threads()`` concurrent runner tasks."""
 
     def __init__(
         self,
@@ -178,8 +178,6 @@ class Pool:
         """Run one job to completion; report any non-cancellation exception to the error handler."""
         try:
             await self._run_job(job)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:  # a failed job must not stop the pop loop
             self._report(exc)
 

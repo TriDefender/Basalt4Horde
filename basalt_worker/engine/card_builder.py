@@ -1,4 +1,4 @@
-"""The worker's advertisement, derived in one place (plan §3.2, D6).
+"""The worker's advertisement, derived in one place.
 
 ``derive`` turns the inputs — engine facts, horde facts, the settings' overrides, the
 vision-probe verdict and what is known about the optional samplers — into the three things

@@ -1,12 +1,10 @@
 # First live run: 30-minute acceptance
 
-This is a cautious owner-operated smoke test, not proof of production readiness.
-It uses a real Horde key and may accept real text jobs. Never paste the key into
-the repository, a screenshot, chat, or logs. No real key or live call was used
-to prepare this runbook. GPU/model quality, production Horde deployment and the
-deployed validated-backend allowlist remain unverified.
+Run this checklist when bringing a BasaltWorker instance onto live AI Horde for
+the first time. It uses a real Horde key and may accept real text jobs — never
+paste the key into the repository, a screenshot, chat, or logs.
 
-## Isolated rehearsal (offline; not live acceptance)
+## Isolated rehearsal (offline)
 
 To rehearse the UI without touching the default user config or starting the
 worker, create a fresh absolute config directory and clear inherited credentials
@@ -22,9 +20,7 @@ Remove-Item Env:BASALT_API_KEY -ErrorAction SilentlyContinue
 uv run python -m basalt_worker --config-dir $env:BASALT_WORKER_CONFIG_DIR --screenshot (Join-Path $env:TEMP "basalt-worker-shots")
 ```
 
-Screenshot mode renders demo state and exits; it makes no live API calls. It is
-only an offline UI rehearsal, not a credential check, native build, GPU test, or
-completed owner acceptance.
+Screenshot mode renders demo state and exits without making API calls.
 
 ## Before starting (minutes 0–10)
 
@@ -48,9 +44,7 @@ If the Horde key is missing, the app opens Settings. Enter the key and choose
 persisting it, then installs it in the runtime and arms the worker to start when
 ready. Press **Save settings** separately to persist edited URL, worker and
 engine settings. If no key prompt appears, check whether a secrets file or non-empty
-`HORDE_API_KEY` already supplied one. Focused fake-transport CLI integration
-tests pass, but this flow has not been exercised with a live key or an
-interactive native terminal.
+`HORDE_API_KEY` already supplied one.
 
 ## Observe (minutes 10–20)
 
@@ -78,17 +72,12 @@ Do not edit or delete other workers.
 
 If a job arrives, verify it completes and appears in the local Jobs pane. Compare
 the reward and account/worker values shown by the Horde, not an assumed target
-rate. Unknown model names may receive lower uptime credit; an unrecognized
-validated-backend identity may reduce classic-job kudos or eligibility. These
-are Horde-side behaviors and the deployed service state is not verified here.
-No amount of successful local mock testing proves GPU stability or live API
-conformance.
+rate. Unknown model names may receive lower uptime credit, and an unrecognized
+validated-backend identity may reduce classic-job kudos or eligibility.
 
-Stop from the worker UI before exiting. Confirm jobs drain and the worker is
-placed into maintenance when the available stop path supports it; verify the
-website reflects the resulting state. If the UI lacks a working stop control,
-use the documented runtime shutdown path and verify the worker does not continue
-accepting work. Avoid force-killing while jobs are active.
+Stop the worker from the UI before exiting. Confirm jobs drain, the worker enters
+maintenance, and the website reflects the resulting state. Avoid force-killing
+while jobs are active.
 
 ## Acceptance record
 

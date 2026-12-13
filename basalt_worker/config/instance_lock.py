@@ -1,4 +1,4 @@
-"""Single-instance lock per config directory (plan D16).
+"""Single-instance lock per config directory.
 
 Two workers polling under the same name would corrupt horde-side statistics, so the lock
 file records the owning PID and a second instance can detect a live owner — or replace a

@@ -4,7 +4,7 @@ A chat job carries messages, tools, response_format, reasoning_effort and
 stream_progress. This module is the pure half of the runner: it builds the
 `POST /v1/chat/completions` request, salvages JSON replies, and assembles a
 streamed reply from parsed SSE chunks into the message the horde submits. The
-runner (plan §3.5 `run_chat_job`) owns all I/O around it.
+runner (`run_chat_job`) owns all I/O around it.
 """
 
 from __future__ import annotations
@@ -15,10 +15,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from basalt_worker.core.samplers import clamp_samplers
+from basalt_worker.core.samplers import STOP_LIMIT, clamp_samplers
 
 EFFORT_MAP: dict[str, str] = {"minimal": "low", "xhigh": "max"}  # horde effort -> Basalt effort
-STOP_LIMIT = 4  # OpenAI `stop` list cap (the horde chat cap is also 4)
 VALID_FINISH: tuple[str, ...] = ("stop", "length", "content_filter", "tool_calls")
 
 _DEFAULT_TOKENS = 512
@@ -143,7 +142,7 @@ def coerce_json_content(text: str) -> str | None:
     try:
         json.loads(stripped)
         return stripped
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except ValueError:
         pass
     m = re.search(r"```(?:json)?\s*\n?(.*?)```", stripped, re.DOTALL | re.IGNORECASE)
     if m:
@@ -151,7 +150,7 @@ def coerce_json_content(text: str) -> str | None:
         try:
             json.loads(candidate)
             return candidate
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except ValueError:
             pass
     for opener, closer in (("{", "}"), ("[", "]")):
         start = stripped.find(opener)
@@ -161,7 +160,7 @@ def coerce_json_content(text: str) -> str | None:
             try:
                 json.loads(candidate)
                 return candidate
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except ValueError:
                 pass
     return None
 

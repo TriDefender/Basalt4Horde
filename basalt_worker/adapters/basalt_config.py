@@ -10,7 +10,7 @@ unknown key names, other versions and values outside documented ranges, and
 reports level-``"error"`` issues only for the safety rules. The edit helpers
 and :func:`save` never destroy the user's file: saves are atomic, keep
 timestamped backups (oldest rotated away) and refuse to overwrite a file
-that changed on disk since it was loaded (G12).
+that changed on disk since it was loaded.
 """
 
 from __future__ import annotations
@@ -151,8 +151,8 @@ class BasaltConfig:
     """A loaded config document plus what is needed to edit and save it safely.
 
     ``loaded_hash`` is the sha256 hex of the file bytes at load time; it is
-    the reference :func:`save` uses to refuse overwriting an external edit
-    (G12). ``issues`` holds the findings :func:`validate` produced for the
+    the reference :func:`save` uses to refuse overwriting an external edit.
+    ``issues`` holds the findings :func:`validate` produced for the
     loaded document.
     """
 
@@ -299,8 +299,7 @@ def discover_configs(dirs: Sequence[Path], *, recursive: bool = False) -> list[P
     """List the ``*.json`` config files in ``dirs``, sorted by file name.
 
     Missing or unreadable directories are skipped silently so callers can
-    pass every configured candidate directory at once (G7: nothing is
-    assumed about where configs live). ``recursive`` also descends into
+    pass every configured candidate directory at once. ``recursive`` also descends into
     subdirectories.
     """
     found: list[Path] = []
@@ -324,7 +323,7 @@ def set_server_value(config: BasaltConfig, key: str, value: Any) -> None:
 
     A ``server`` value that is not an object is refused with ``TypeError``
     instead of being silently replaced — the user's document is never
-    destroyed (G12).
+    destroyed.
     """
     server = config.data.get("server")
     if server is None:
@@ -421,7 +420,7 @@ def save(config: BasaltConfig, path: Path | None = None) -> Path:
 
     When the target is the loaded file itself, a sha256 mismatch against
     ``loaded_hash`` raises :class:`ConfigConflictError` and writes nothing —
-    an external edit must never be lost (G12). Otherwise the previous
+    an external edit must never be lost. Otherwise the previous
     content (when the file exists) is copied to a timestamped
     ``<stem>.json.bak-YYYYMMDD-HHMMSS`` next to the target (backups beyond
     ``BACKUP_KEEP`` are rotated away), the new content replaces the file

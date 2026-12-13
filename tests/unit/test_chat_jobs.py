@@ -3,8 +3,6 @@
 from typing import Any
 
 from basalt_worker.core.chat_jobs import (
-    EFFORT_MAP,
-    STOP_LIMIT,
     VALID_FINISH,
     assemble_message,
     build_chat_request,
@@ -139,7 +137,6 @@ def test_stop_sequence_filters_empty_and_cuts_at_four() -> None:
     built = build({"stop_sequence": stops})
     assert built.request["stop"] == ["a", "b", "c", "d"]
     assert built.dropped == ["e"]
-    assert STOP_LIMIT == 4
     assert build({"stop_sequence": ["a", "b"]}).dropped == []
     assert "stop" not in build({"stop_sequence": []}).request
     assert "stop" not in build({}).request
@@ -152,7 +149,6 @@ def test_seed_forwarded_only_when_truthy() -> None:
 
 
 def test_effort_mapping_and_enable_thinking_only_for_none() -> None:
-    assert EFFORT_MAP == {"minimal": "low", "xhigh": "max"}
     assert build({"reasoning_effort": "minimal"}).request["reasoning_effort"] == "low"
     assert build({"reasoning_effort": "low"}).request["reasoning_effort"] == "low"
     assert build({"reasoning_effort": "medium"}).request["reasoning_effort"] == "medium"

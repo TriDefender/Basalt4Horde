@@ -14,6 +14,7 @@ from textual.markup import escape
 from textual.widgets import Input, Static
 
 from basalt_worker.core.model_card import EngineFacts
+from basalt_worker.tui.levels import engine_pill_level
 from basalt_worker.tui.messages import EngineAction
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -71,7 +72,7 @@ class EnginePane(Pane):
     def render_state(self, state: UiState) -> None:
         """Display only facts observed from the engine and configured settings."""
         facts = state.engine
-        self.query_one("#engine-state", Pill).set(state.engine_state, self._level(state.engine_state))
+        self.query_one("#engine-state", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
         self._set("#engine-mode", "Managed" if state.engine_managed else "Attached")
         next_config = self.query_one("#engine-next-config", Static)
         next_config.display = state.engine_managed
@@ -192,7 +193,7 @@ class EnginePane(Pane):
 
     @staticmethod
     def _launch_command(argv: tuple[str, ...] | None) -> str | None:
-        """Quote the managed argv for this OS, omitting direct credential arguments defensively."""
+        """Quote the managed argv for this OS, redacting direct credential arguments."""
         if not argv:
             return None
         safe: list[str] = []
@@ -212,13 +213,3 @@ class EnginePane(Pane):
         if sys.platform == "win32":
             return subprocess.list2cmdline(safe)
         return shlex.join(safe)
-
-    @staticmethod
-    def _level(state: str) -> str:
-        if state in ("ready", "online"):
-            return "ok"
-        if state in ("down", "error", "failed"):
-            return "error"
-        if state in ("loading", "starting"):
-            return "warn"
-        return "muted"

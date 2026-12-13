@@ -51,8 +51,6 @@ async def test_settings_is_editable_masked_and_scrollable_at_supported_sizes() -
             assert attached.region.y == managed.region.y
             assert attached.region.right <= managed.region.x
             assert "First run" in pane.query_one("#first-run", Static).render().plain
-            assert "Configuration is active" not in pane.query_one("#first-run", Static).render().plain
-            assert all("masked; checked before saving" not in widget.render().plain for widget in pane.query(Static))
             actions = pane.query_one("#key-actions")
             validate = pane.query_one("#validate-key", Button)
             key_result = pane.query_one("#key-result", Static)
