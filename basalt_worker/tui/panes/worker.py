@@ -21,6 +21,7 @@ from textual.widgets import Input, Static
 
 from basalt_worker.console import terminal_safe
 from basalt_worker.constants import BRIDGE_AGENT
+from basalt_worker.i18n import state_label, tr
 from basalt_worker.tui.job_table import LiteralRow
 from basalt_worker.tui.levels import worker_pill_level
 from basalt_worker.tui.messages import (
@@ -36,13 +37,13 @@ from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
 
 __all__ = ["WorkerPane"]
 
-#: The sentence shown while the horde has no record of this worker.
-_RECORD_EMPTY = "The horde does not know this worker yet: it is created under its name on the first pop."
+#: Sentence keys for the two long sentences shown by ``compose`` (looked up at
+#: render time — never translated at import).
+_RECORD_EMPTY_KEY = "worker.record.empty"
+_REMOVE_TEXT_KEY = "worker.remove.text"
 
-#: The sentence above the delete zone (the shell asks for the typed name, not this pane).
-_REMOVE_TEXT = "This deletes the worker and its statistics on the horde. You will be asked to type the worker's name."
-
-#: The record lines: ``(widget id, the field's name in the horde's Worker schema, the label)``.
+#: The record lines: ``(widget id, the field's name in the horde's Worker schema,
+#: the suffix of its ``worker.label.*`` key)``.
 #: Field names come from ``docs/horde-swagger.json`` (``WorkerDetails`` / ``WorkerDetailsLite``).
 _RECORD_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("record-id", "id", "id"),
@@ -50,8 +51,8 @@ _RECORD_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("record-trusted", "trusted", "trusted"),
     ("record-flagged", "flagged", "flagged"),
     ("record-suspicious", "suspicious", "suspicion"),
-    ("record-uncompleted", "uncompleted_jobs", "uncompleted jobs"),
-    ("record-nonconformant", "nonconformant_replies", "nonconformant replies"),
+    ("record-uncompleted", "uncompleted_jobs", "uncompleted_jobs"),
+    ("record-nonconformant", "nonconformant_replies", "nonconformant"),
     ("record-maintenance", "maintenance_mode", "maintenance"),
     ("record-paused", "paused", "paused"),
     ("record-team", "team", "team"),
@@ -74,7 +75,7 @@ def _record_value(value: Any) -> str:
     if value is None or value == "":
         return "—"
     if isinstance(value, bool):
-        return "yes" if value else "no"
+        return tr("worker.value.yes") if value else tr("worker.value.no")
     return terminal_safe(str(value))
 
 
@@ -89,7 +90,7 @@ def _team_name(value: Any) -> Any:
 #: Record fields whose raw value is not shown as it comes. ``suspicious`` is a count in the
 #: horde's schema (zero is not suspicious); ``team`` is an object.
 _RECORD_FORMATTERS: dict[str, Callable[[Any], str]] = {
-    "suspicious": lambda value: "—" if value is None else ("no" if value == 0 else str(value)),
+    "suspicious": lambda value: "—" if value is None else (tr("worker.value.no") if value == 0 else str(value)),
     "team": lambda value: _record_value(_team_name(value)),
 }
 
@@ -98,15 +99,15 @@ def _format_uptime(seconds: float) -> str:
     """An uptime in seconds as text; the first minute is not yet an uptime."""
     total = int(seconds)
     if total < 60:
-        return "just started"
+        return tr("worker.uptime.just_started")
     days, rest = divmod(total, 86400)
     hours, rest = divmod(rest, 3600)
     minutes = rest // 60
     if days:
-        return f"{days}d {hours}h"
+        return tr("worker.uptime.days", days=days, hours=hours)
     if hours:
-        return f"{hours}h {minutes:02d}m"
-    return f"{minutes}m"
+        return tr("worker.uptime.hours", hours=hours, minutes=f"{minutes:02d}")
+    return tr("worker.uptime.minutes", minutes=minutes)
 
 
 class WorkerPane(Pane):
@@ -125,8 +126,7 @@ class WorkerPane(Pane):
     }
     #state-reason {
         width: 1fr;
-        height: 1;
-        text-overflow: ellipsis;
+        height: auto;
     }
     #record-fields {
         height: auto;
@@ -174,19 +174,12 @@ class WorkerPane(Pane):
     # --- composition ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        # Every line here is data, not decoration: markup is off so the horde's record
-        # and the moderators' messages show exactly as they are.
-        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title", markup=False)
         with VerticalScroll(classes="grow", id="worker-scroll"):
             with Horizontal(classes="row", id="state-row"):
                 yield Pill("", "muted", id="state")
                 yield Static("", classes="muted", id="state-reason", markup=False)
-            stale = Static(
-                "Horde data may be out of date; showing the last known record.",
-                id="worker-stale",
-                classes="muted",
-                markup=False,
-            )
+            stale = Static(tr("worker.stale"), id="worker-stale", classes="muted", markup=False)
             stale.display = False
             yield stale
             yield Static("", id="fact-name", markup=False)
@@ -196,48 +189,55 @@ class WorkerPane(Pane):
             yield Static("", id="fact-agent", markup=False)
             # The controls come before the horde's record: at the 80x24 minimum this keeps
             # Start, Stop and the maintenance zones on the first screen.
-            yield Static("Controls", classes="section-title", id="controls-title", markup=False)
+            yield Static(tr("worker.controls.title"), classes="section-title", id="controls-title", markup=False)
             with Horizontal(classes="row", id="controls-row"):
-                yield HotZone("Start", id="start", message=WorkerStart)
-                yield HotZone("Stop", id="stop", message=WorkerStop)
-                yield HotZone("Maintenance on", id="maintenance-on", message=self._maintenance_on_message)
-                yield HotZone("Maintenance off", id="maintenance-off", message=lambda: WorkerMaintenance(on=False))
+                yield HotZone(tr("worker.controls.start"), id="start", message=WorkerStart)
+                yield HotZone(tr("worker.controls.stop"), id="stop", message=WorkerStop)
+            with Horizontal(classes="row", id="maintenance-row"):
+                yield HotZone(
+                    tr("worker.controls.maintenance_on"), id="maintenance-on", message=self._maintenance_on_message
+                )
+                yield HotZone(
+                    tr("worker.controls.maintenance_off"),
+                    id="maintenance-off",
+                    message=lambda: WorkerMaintenance(on=False),
+                )
             yield Input(
-                placeholder="Blank uses default message",
+                placeholder=tr("worker.controls.maintenance_placeholder"),
                 id="maintenance-message",
             )
-            yield Static("On the horde", classes="section-title", id="record-title", markup=False)
-            yield Static(_RECORD_EMPTY, id="record-empty", classes="muted", markup=False)
+            yield Static(tr("worker.record.title"), classes="section-title", id="record-title", markup=False)
+            yield Static(tr(_RECORD_EMPTY_KEY), id="record-empty", classes="muted", markup=False)
             with Vertical(id="record-fields"):
-                for widget_id, _key, _label in _RECORD_FIELDS:
+                for widget_id, _key, _label_key in _RECORD_FIELDS:
                     yield Static("", id=widget_id, classes="record-line", markup=False)
-            yield Static("Edit this worker’s Horde record", classes="section-title", id="info-title", markup=False)
+            yield Static(tr("worker.info.title"), classes="section-title", id="info-title", markup=False)
             with Horizontal(classes="row", id="info-row"):
-                yield Static("info", classes="muted field-label", id="info-label", markup=False)
+                yield Static(tr("worker.label.info"), classes="muted field-label", id="info-label", markup=False)
                 yield Input(id="info")
             with Horizontal(classes="row", id="name-row"):
-                yield Static("Rename on Horde", classes="muted field-label", id="name-label", markup=False)
+                yield Static(tr("worker.info.rename"), classes="muted field-label", id="name-label", markup=False)
                 yield Input(max_length=100, id="name")  # the horde allows 5..100 characters
             with Horizontal(classes="row", id="team-row"):
-                yield Static("team", classes="muted field-label", id="team-label", markup=False)
+                yield Static(tr("worker.label.team"), classes="muted field-label", id="team-label", markup=False)
                 yield Input(id="team")
-            yield HotZone("Save on the horde", id="save-info", message=self._save_info_message)
-            yield Static("Messages from the moderators", classes="section-title", id="messages-title", markup=False)
-            yield Static("No messages.", id="messages-empty", classes="muted", markup=False)
+            yield HotZone(tr("worker.controls.save"), id="save-info", message=self._save_info_message)
+            yield Static(tr("worker.messages.title"), classes="section-title", id="messages-title", markup=False)
+            yield Static(tr("worker.messages.empty"), id="messages-empty", classes="muted", markup=False)
             with Vertical(id="messages-list"):
                 pass
-            yield Static("Remove this worker", classes="section-title", id="remove-title", markup=False)
-            yield Static(_REMOVE_TEXT, id="remove-text", markup=False)
-            yield HotZone("Delete worker…", id="delete", message=self._delete_message)
-            yield Static("Your workers", classes="section-title", id="all-workers-title", markup=False)
+            yield Static(tr("worker.remove.title"), classes="section-title", id="remove-title", markup=False)
+            yield Static(tr(_REMOVE_TEXT_KEY), id="remove-text", markup=False)
+            yield HotZone(tr("worker.remove.delete"), id="delete", message=self._delete_message)
+            yield Static(tr("worker.workers.title"), classes="section-title", id="all-workers-title", markup=False)
             yield Static(
-                "Select a row to inspect it. Controls above always manage the configured worker.",
+                tr("worker.workers.note"),
                 id="all-workers-note",
                 classes="muted",
                 markup=False,
             )
             yield Static(
-                "No workers loaded; refresh the Horde pane to fetch this key's workers.",
+                tr("worker.workers.empty"),
                 id="all-workers-empty",
                 classes="muted",
                 markup=False,
@@ -271,18 +271,20 @@ class WorkerPane(Pane):
         self.notify_engine_loading(state)
         self._state = state
         worker_state = state.worker_state
-        self.query_one("#state", Pill).set(worker_state, worker_pill_level(worker_state))
+        self.query_one("#state", Pill).set(state_label(worker_state), worker_pill_level(worker_state))
         self.query_one("#state-reason", Static).update(terminal_safe(self._reason_text(state)))
         self.query_one("#worker-stale", Static).display = state.horde_stale
-        self._set_fact("#fact-name", "name", self._worker_name() or "—")
-        self._set_fact("#fact-model", "models", self._models_text(state.card))
-        self._set_fact("#fact-threads", "threads", self._threads_text(state.card))
-        self._set_fact("#fact-uptime", "uptime", self._uptime_text(state.session))
-        self.query_one("#fact-agent", Static).update(f"bridge agent {BRIDGE_AGENT} (fixed)")
+        self._set_fact("#fact-name", tr("worker.label.name"), self._worker_name() or "—")
+        self._set_fact("#fact-model", tr("worker.label.models"), self._models_text(state.card))
+        self._set_fact("#fact-threads", tr("worker.label.threads"), self._threads_text(state.card))
+        self._set_fact("#fact-uptime", tr("worker.label.uptime"), self._uptime_text(state.session))
+        self.query_one("#fact-agent", Static).update(terminal_safe(tr("worker.fact.agent", agent=BRIDGE_AGENT)))
         self._render_record(state.worker_record)
         self._prefill_from_record(state.worker_record)
         self._update_controls(state)
-        self.query_one("#delete", HotZone).update(escape(f"Delete {self._worker_name()}…"))
+        self.query_one("#delete", HotZone).update(
+            escape(tr("worker.remove.delete_named", name=terminal_safe(self._worker_name())))
+        )
         self._render_messages(state.messages)
         self._render_workers(state)
 
@@ -303,7 +305,13 @@ class WorkerPane(Pane):
         :func:`~basalt_worker.console.terminal_safe`.
         """
         online = worker.get("online")
-        status = "online" if online is True else "offline" if online is False else "unknown"
+        status = (
+            tr("worker.value.online")
+            if online is True
+            else tr("worker.value.offline")
+            if online is False
+            else tr("worker.value.unknown")
+        )
         models = worker.get("models")
         model_names = terminal_safe(", ".join(str(item) for item in models)) if isinstance(models, list) else "—"
         return (terminal_safe(str(worker.get("name") or "—")), status, model_names, str(worker.get("threads") or "—"))
@@ -354,15 +362,15 @@ class WorkerPane(Pane):
 
     def _worker_detail(self, worker: dict[str, Any]) -> str:
         """Show inspectable fields for the selected record, clearly labeled by its name."""
-        label = terminal_safe(str(worker.get("name") or worker.get("id") or "worker"))
-        return (
-            f"Selected record (inspection only): {label}\n"
-            f"id  {_record_value(worker.get('id'))}\n"
-            f"online  {_record_value(worker.get('online'))}\n"
-            f"maintenance  {_record_value(worker.get('maintenance_mode'))}\n"
-            f"trusted  {_record_value(worker.get('trusted'))}\n"
-            f"team  {_RECORD_FORMATTERS['team'](worker.get('team'))}\n"
-            f"info  {_record_value(worker.get('info'))}"
+        label = str(worker.get("name") or worker.get("id") or "worker")
+        return terminal_safe(
+            f"{tr('worker.workers.detail_title', name=label)}\n"
+            f"{tr('worker.label.id')}  {_record_value(worker.get('id'))}\n"
+            f"{tr('worker.label.online')}  {_record_value(worker.get('online'))}\n"
+            f"{tr('worker.label.maintenance')}  {_record_value(worker.get('maintenance_mode'))}\n"
+            f"{tr('worker.label.trusted')}  {_record_value(worker.get('trusted'))}\n"
+            f"{tr('worker.label.team')}  {_RECORD_FORMATTERS['team'](worker.get('team'))}\n"
+            f"{tr('worker.label.info')}  {_record_value(worker.get('info'))}"
         )
 
     @work(exclusive=True, group="worker-table")
@@ -391,13 +399,13 @@ class WorkerPane(Pane):
         self.query_one(widget_id, Static).update(terminal_safe(f"{label}  {value}"))
 
     def _reason_text(self, state: UiState) -> str:
-        """Why the worker is in its state, or ``popping as <name>`` while online, or nothing."""
+        """Why the worker is in its state, or its pop line while online, or nothing."""
         if state.worker_error and state.worker_state in ("error", "blocked", "unconfigured"):
             return state.worker_error
         if state.worker_state == "online":
-            return f"Requesting jobs as {self._worker_name() or '—'}"
+            return tr("worker.state.requesting", name=self._worker_name() or "—")
         if state.worker_state == "maintenance":
-            return "Start resumes jobs. Clearing maintenance alone leaves the worker stopped."
+            return tr("worker.state.maintenance_hint")
         return ""
 
     def _worker_name(self) -> str:
@@ -444,10 +452,10 @@ class WorkerPane(Pane):
         self.query_one("#record-fields", Vertical).display = has_record
         if record is None:
             return
-        for widget_id, key, label in _RECORD_FIELDS:
+        for widget_id, key, label_key in _RECORD_FIELDS:
             value = record.get(key)
             shown = _RECORD_FORMATTERS[key](value) if key in _RECORD_FORMATTERS else _record_value(value)
-            self.query_one(f"#{widget_id}", Static).update(f"{label}  {shown}")
+            self.query_one(f"#{widget_id}", Static).update(terminal_safe(f"{tr(f'worker.label.{label_key}')}  {shown}"))
 
     def _prefill_from_record(self, record: dict[str, Any] | None) -> None:
         """Fill the edit-info inputs once, the first time a record is seen — never again."""

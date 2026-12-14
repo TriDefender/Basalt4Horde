@@ -54,6 +54,8 @@ jobs:
             done
           )
           tar -czf "dist/${{ matrix.asset }}" LICENSE NOTICE -C dist basalt-worker
+      - name: Check localized help and offline screens in the packaged executable
+        run: uv run --no-sync python scripts/check_languages.py
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

@@ -12,22 +12,48 @@ with a tinted background on hover, and a heavy accent border while focused.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from textual.binding import BindingsMap
 from textual.message import Message
 from textual.widgets import Static
 
+from basalt_worker.i18n import tr
 from basalt_worker.tui.messages import BridgeMessage
 
 if TYPE_CHECKING:
     from textual.visual import VisualType
 
-__all__ = ["HotZone"]
+__all__ = ["HotZone", "localized_bindings"]
+
+
+def localized_bindings(bindings: BindingsMap, text_keys: Mapping[str, str]) -> BindingsMap:
+    """A copy of ``bindings`` whose display descriptions are translated.
+
+    Keys and actions pass through untouched; only a description present in
+    ``text_keys`` (English description → translation key) is replaced by its
+    :func:`basalt_worker.i18n.tr` text. Textual resolves ``BINDINGS`` at class
+    definition, so widgets rebuild their per-instance map in ``__init__`` —
+    importing a module never locks in a language.
+    """
+    localized = BindingsMap()
+    for key, key_bindings in bindings.key_to_bindings.items():
+        localized.key_to_bindings[key] = [
+            replace(binding, description=tr(text_keys[binding.description]))
+            if binding.description in text_keys
+            else binding
+            for binding in key_bindings
+        ]
+    return localized
 
 
 class HotZone(Static, can_focus=True):
     """A clickable, focusable region: the interface's mouse-and-keyboard hot zone."""
+
+    #: English binding descriptions → translation keys, resolved when the zone is built.
+    BINDING_TEXT_KEYS = {"Select": "shell.key.select"}
 
     BINDINGS = [
         ("enter", "select", "Select"),
@@ -74,6 +100,7 @@ class HotZone(Static, can_focus=True):
             disabled=disabled,
         )
         self._message_factory = message
+        self._bindings = localized_bindings(self._bindings, self.BINDING_TEXT_KEYS)
         self.set_class(disabled, "-disabled")  # sync for zones constructed disabled
 
     def watch_disabled(self, disabled: bool) -> None:

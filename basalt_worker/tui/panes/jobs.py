@@ -19,6 +19,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
+from rich.cells import set_cell_size
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
@@ -26,7 +27,8 @@ from textual.widgets import Static
 
 from basalt_worker.console import terminal_safe
 from basalt_worker.engine.jobs_types import Outcome
-from basalt_worker.tui.job_table import LiteralRow
+from basalt_worker.i18n import tr
+from basalt_worker.tui.job_table import LiteralRow, job_state_label, state_width
 from basalt_worker.tui.messages import JobSelect, PrivacyToggle
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -61,13 +63,13 @@ _DETAIL_IDS: tuple[str, ...] = (
 )
 
 #: What ``#job-text`` says when the runtime kept nothing for the selected job.
-_NOTHING_KEPT = "No prompt text was kept for this job."
+_NOTHING_KEPT_KEY = "activity.jobs.nothing_kept"
 
 
 def _fmt_duration(row: JobRow) -> str:
     """The duration cell: ``running`` while the job runs, the seconds when known, ``—`` otherwise."""
     if row.state == "running":
-        return "running"
+        return job_state_label(row.state)
     if row.duration_s is None:
         return "—"
     return f"{row.duration_s:.1f}s"
@@ -86,10 +88,10 @@ def _fmt_age(started_at: float) -> str:
         return "—"
     seconds = max(0.0, time.monotonic() - started_at)
     if seconds < 60.0:
-        return f"started {seconds:.0f} s ago"
+        return tr("activity.jobs.age_s", seconds=f"{seconds:.0f}")
     if seconds < 3600.0:
-        return f"started {seconds / 60:.0f} min ago"
-    return f"started {seconds / 3600:.1f} h ago"
+        return tr("activity.jobs.age_min", minutes=f"{seconds / 60:.0f}")
+    return tr("activity.jobs.age_h", hours=f"{seconds / 3600:.1f}")
 
 
 def _fmt_usage(usage: Mapping[str, Any] | None) -> str:
@@ -101,8 +103,8 @@ def _fmt_usage(usage: Mapping[str, Any] | None) -> str:
     if prompt is None and completion is None:
         return "—"
     parts = [
-        f"prompt {prompt}" if prompt is not None else "prompt —",
-        f"completion {completion}" if completion is not None else "completion —",
+        tr("activity.jobs.usage_prompt", tokens=prompt if prompt is not None else "—"),
+        tr("activity.jobs.usage_completion", tokens=completion if completion is not None else "—"),
     ]
     return " · ".join(parts)
 
@@ -135,15 +137,17 @@ def _fmt_prep(prep: Mapping[str, Any] | None) -> str:
     action = prep.get("action")
     source = prep.get("source")
     if action and source:
-        parts.append(f"{action} from {source}")
+        parts.append(tr("activity.jobs.prep_from", action=action, source=source))
     elif action:
         parts.append(str(action))
     elif source:
-        parts.append(f"source {source}")
+        parts.append(tr("activity.jobs.prep_source", source=source))
     thinking = prep.get("thinking")
     budget_from = prep.get("budget_from")
-    if thinking:
-        parts.append(f"thinking {thinking} ({budget_from})" if budget_from else f"thinking {thinking}")
+    if thinking and budget_from:
+        parts.append(tr("activity.jobs.prep_thinking_budget", thinking=thinking, budget_from=budget_from))
+    elif thinking:
+        parts.append(tr("activity.jobs.prep_thinking", thinking=thinking))
     known = {"action", "source", "thinking", "budget_from"}
     for key in sorted(prep):
         if key not in known:
@@ -223,26 +227,26 @@ class JobsPane(Pane):
     # --- composition ----------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        # Every Static here is data, not decoration: markup is off so a prompt, a job id or
-        # a fault reason shows exactly as it is — nothing parsed, nothing swallowed.
-        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title", markup=False)
         with Horizontal(classes="row", id="jobs-controls"):
-            yield HotZone(f"Filter: {self._filter.title()}", id="filter")
-            yield HotZone("Prompt text: off", id="privacy", message=lambda: PrivacyToggle(None))
-            yield Static("0 jobs · 0 running", classes="muted", id="job-count", markup=False)
+            yield HotZone(self._filter_label(), id="filter")
+            yield HotZone(tr("activity.jobs.prompt_off"), id="privacy", message=lambda: PrivacyToggle(None))
+            yield Static(tr("activity.jobs.count", total=0, running=0), classes="muted", id="job-count", markup=False)
         with Horizontal(id="jobs-split"):
             with VerticalScroll(id="jobs-scroll"):
-                yield Static("State      Job ID", classes="muted", id="jobs-header", markup=False)
-                yield Static(
-                    "No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty", markup=False
-                )
+                yield Static(self._header_text(), classes="muted", id="jobs-header", markup=False)
+                yield Static(tr("activity.empty.jobs"), classes="muted", id="jobs-empty", markup=False)
             with VerticalScroll(id="job-details"):
-                yield Static("Job detail", classes="section-title", id="job-detail-title", markup=False)
+                yield Static(
+                    tr("activity.jobs.detail_title"), classes="section-title", id="job-detail-title", markup=False
+                )
                 for line_id in _DETAIL_IDS:
                     yield Static("—", classes="detail-line muted", id=line_id, markup=False)
-                yield Static("Select a job to see its details.", classes="muted", id="job-detail-empty", markup=False)
-                yield Static("Prompt text", classes="section-title", id="job-text-title", markup=False)
-                yield Static("Select a job.", id="job-text", markup=False)
+                yield Static(tr("activity.jobs.select_hint"), classes="muted", id="job-detail-empty", markup=False)
+                yield Static(
+                    tr("activity.jobs.prompt_title"), classes="section-title", id="job-text-title", markup=False
+                )
+                yield Static(tr("activity.jobs.select_job"), id="job-text", markup=False)
 
     # --- state ----------------------------------------------------------------------
 
@@ -250,10 +254,23 @@ class JobsPane(Pane):
         """Bring the table, the counts, the detail and the prompt section up to date with ``state``."""
         self._state = state
         privacy = state.privacy_show_prompts
-        self.query_one("#privacy", HotZone).update(f"Prompt text: {'on' if privacy else 'off'}")
+        self.query_one("#privacy", HotZone).update(
+            tr("activity.jobs.prompt_on" if privacy else "activity.jobs.prompt_off")
+        )
         self._render_rows(state)
         self._render_detail(state)
         self._render_prompt_section(state)
+
+    # --- labels ---------------------------------------------------------------------
+
+    def _filter_label(self) -> str:
+        """The filter zone's label: the localized word for the active cycle step."""
+        return tr("activity.jobs.filter", filter=tr(f"activity.filter.{self._filter}"))
+
+    @staticmethod
+    def _header_text() -> str:
+        """The two-column header, padded to the rows' state column so header and rows align."""
+        return f"{set_cell_size(tr('activity.jobs.column.state'), state_width())}  {tr('activity.jobs.column.job')}"
 
     # --- table ----------------------------------------------------------------------
 
@@ -304,7 +321,7 @@ class JobsPane(Pane):
         if not visible:
             self.query_one("#jobs-empty", Static).update(self._empty_text())
         running = sum(1 for row in visible if row.state == "running")
-        self.query_one("#job-count", Static).update(f"{len(visible)} jobs · {running} running")
+        self.query_one("#job-count", Static).update(tr("activity.jobs.count", total=len(visible), running=running))
 
     def _build_row(self, row: JobRow) -> ClickableRow:
         """One row widget for ``row``, its ``message`` closing over the real job id.
@@ -329,7 +346,9 @@ class JobsPane(Pane):
         terminal must not obey control characters hidden in them.
         """
         cells = (row.job_id, row.kind or "—", row.model or "—", row.fault_reason or "")
-        return (f"{row.state:<9}",) + tuple(terminal_safe(cell) for cell in cells)
+        return (set_cell_size(job_state_label(row.state), state_width()),) + tuple(
+            terminal_safe(cell) for cell in cells
+        )
 
     def _dom_id(self, job_id: str) -> str:
         """A DOM id for ``job_id``: every character outside Textual's id alphabet becomes ``_``, a
@@ -345,8 +364,8 @@ class JobsPane(Pane):
     def _empty_text(self) -> str:
         """What ``#jobs-empty`` says: nothing ever, or nothing under the chosen filter."""
         if self._filter == "all":
-            return "No jobs yet. First pop registers this worker."
-        return f"No {self._filter} jobs."
+            return tr("activity.empty.jobs")
+        return tr("activity.jobs.empty_filtered", filter=tr(f"activity.filter.{self._filter}"))
 
     # --- detail ---------------------------------------------------------------------
 
@@ -373,27 +392,31 @@ class JobsPane(Pane):
         if outcome is not None and outcome.dropped:
             dropped = ", ".join(outcome.dropped)
         else:
-            dropped = "none" if outcome is not None else "—"
+            dropped = tr("activity.jobs.dropped_none") if outcome is not None else "—"
         progress = str(outcome.progress_posts) if outcome is not None else "—"
         prep = _fmt_prep(outcome.prep) if outcome is not None else "—"
         facts: dict[str, str] = {
-            "detail-id": f"id {row.job_id}",
-            "detail-kind": f"kind {row.kind or '—'}",
-            "detail-model": f"model {row.model or '—'}",
-            "detail-state": f"state {row.state}",
+            "detail-id": tr("activity.jobs.fact_id", value=row.job_id),
+            "detail-kind": tr("activity.jobs.fact_kind", value=row.kind or "—"),
+            "detail-model": tr("activity.jobs.fact_model", value=row.model or "—"),
+            "detail-state": tr("activity.jobs.fact_state", value=job_state_label(row.state)),
             "detail-age": _fmt_age(row.started_at),
-            "detail-duration": f"duration {_fmt_duration(row)}",
-            "detail-reward": f"reward {_fmt_reward(row)}",
-            "detail-fault": f"fault {row.fault_reason or '—'}",
-            "detail-finish": f"finish {_fmt_finish(outcome)}",
-            "detail-usage": f"tokens {_fmt_usage(outcome.usage if outcome is not None else None)}",
-            "detail-dropped": f"dropped {dropped}",
-            "detail-progress": f"progress posts {progress}",
-            "detail-prep": f"prep {prep}",
+            "detail-duration": tr("activity.jobs.fact_duration", value=_fmt_duration(row)),
+            "detail-reward": tr("activity.jobs.fact_reward", value=_fmt_reward(row)),
+            "detail-fault": tr("activity.jobs.fact_fault", value=row.fault_reason or "—"),
+            "detail-finish": tr("activity.jobs.fact_finish", value=_fmt_finish(outcome)),
+            "detail-usage": tr(
+                "activity.jobs.fact_usage", value=_fmt_usage(outcome.usage if outcome is not None else None)
+            ),
+            "detail-dropped": tr("activity.jobs.fact_dropped", value=dropped),
+            "detail-progress": tr("activity.jobs.fact_progress", value=progress),
+            "detail-prep": tr("activity.jobs.fact_prep", value=prep),
         }
         for line_id, line in facts.items():
             self.query_one(f"#{line_id}", Static).update(terminal_safe(line))
-        self.query_one("#job-detail-title", Static).update(f"Job detail · {terminal_safe(row.job_id)}")
+        self.query_one("#job-detail-title", Static).update(
+            terminal_safe(tr("activity.jobs.detail_of", job_id=row.job_id))
+        )
 
     # --- prompt text ------------------------------------------------------------------
 
@@ -418,7 +441,7 @@ class JobsPane(Pane):
             self._text_job = None
             return
         if state.selected_job is None:
-            text_widget.update("Select a job.")
+            text_widget.update(tr("activity.jobs.select_job"))
             self._text_job = None
             return
         if self._text_job != state.selected_job:
@@ -452,7 +475,7 @@ class JobsPane(Pane):
         written into ``#job-text`` holds no character the terminal would obey.
         """
         if not payload:
-            return _NOTHING_KEPT
+            return tr(_NOTHING_KEPT_KEY)
         kind = payload.get("kind")
         if kind == "prompt":
             return terminal_safe(str(payload.get("prompt") or "—"))
@@ -476,6 +499,6 @@ class JobsPane(Pane):
             return
         index = _FILTERS.index(self._filter)
         self._filter = _FILTERS[(index + 1) % len(_FILTERS)]
-        event.hot_zone.update(f"Filter: {self._filter.title()}")
+        event.hot_zone.update(self._filter_label())
         if self._state is not None:
             self._render_rows(self._state)

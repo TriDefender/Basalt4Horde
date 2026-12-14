@@ -15,6 +15,7 @@ from textual.timer import Timer
 from textual.widgets import Input, Static, TextArea
 
 from basalt_worker.adapters import basalt_config
+from basalt_worker.i18n import tr
 from basalt_worker.tui.messages import EngineAction, EngineConfigSave, EngineConfigSelect, SettingsSave
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -71,26 +72,27 @@ class EngineConfigPane(Pane):
         self._new_draft = False
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title")
         with Horizontal(id="pane-body"), VerticalScroll(id="config-scroll", classes="scroll"):
-            yield HotZone("Save, then restart…", id="config-apply-restart", classes="config-action")
+            yield HotZone(tr("engine_config.action.apply_restart"), id="config-apply-restart", classes="config-action")
             yield Static("", id="attached-restart-hint", classes="muted")
-            yield Static("Config files", classes="muted")
-            yield Static("No configs found in configured directories.", id="config-empty", classes="muted")
+            yield Static(tr("engine_config.config_files"), classes="muted")
+            yield Static(tr("engine_config.no_configs"), id="config-empty", classes="muted")
             yield VerticalScroll(id="config-list", classes="scroll")
             with Horizontal(classes="row"):
-                yield HotZone("Scan configs", id="scan-configs", classes="config-action")
-                yield HotZone("Reload", id="reload-config", classes="config-action")
+                yield HotZone(tr("engine_config.action.scan"), id="scan-configs", classes="config-action")
+                yield HotZone(tr("engine_config.action.reload"), id="reload-config", classes="config-action")
             with Horizontal(classes="row"):
-                yield HotZone("Save", id="save-config", classes="config-action")
-                yield HotZone("Save as", id="save-as-config", classes="config-action")
-                yield HotZone("Advanced JSON", id="toggle-json", classes="config-action")
-            yield Static("Destination for Save as", classes="muted")
-            yield Input(placeholder="Full path to the .json file", id="save-as-path")
-            yield Static("Select a config or create one below.", id="config-status", classes="muted")
-            yield Static("Model settings", id="config-form-title", classes="section-title")
+                yield HotZone(tr("engine_config.action.save"), id="save-config", classes="config-action")
+                yield HotZone(tr("engine_config.action.save_as"), id="save-as-config", classes="config-action")
+                yield HotZone(tr("engine_config.action.advanced_json"), id="toggle-json", classes="config-action")
+            yield Static(tr("engine_config.save_as_destination"), classes="muted")
+            yield Input(placeholder=tr("engine_config.placeholder.save_as_path"), id="save-as-path")
+            yield Static(tr("engine_config.status_initial"), id="config-status", classes="muted")
+            yield Static(tr("engine_config.model_settings"), id="config-form-title", classes="section-title")
             with Vertical(id="config-form"):
-                for field, label in _FORM_FIELDS:
+                for field, key in _FORM_FIELDS:
+                    label = tr(key)
                     if field not in _CHOICES:
                         yield Input(placeholder=label, id=_field_id(field), classes="config-field")
                         continue
@@ -99,9 +101,15 @@ class EngineConfigPane(Pane):
                     for start in range(0, len(options), 3):
                         with Horizontal(classes="row"):
                             for option in options[start : start + 3]:
-                                yield HotZone(option.title(), id=f"choice-{field}-{option}", classes="config-action")
+                                yield HotZone(
+                                    tr(f"engine_config.choice.{option}"),
+                                    id=f"choice-{field}-{option}",
+                                    classes="config-action",
+                                )
                     if field == "vision":
-                        yield Input(value="0", placeholder="Vision GPU index", id="vision-device")
+                        yield Input(
+                            value="0", placeholder=tr("engine_config.placeholder.vision_device"), id="vision-device"
+                        )
             yield TextArea("{}", id="config-editor", language="json", soft_wrap=True)
 
     def render_state(self, state: UiState) -> None:
@@ -133,9 +141,7 @@ class EngineConfigPane(Pane):
                 editor.display = False
                 self.query_one("#config-form", Vertical).display = True
                 self._load_form(draft)
-                self.query_one("#config-status", Static).update(
-                    "New config: enter a model file and alias. Save uses <alias>-Config.json."
-                )
+                self.query_one("#config-status", Static).update(tr("engine_config.status.new_draft"))
                 self._rendered_path = None
                 self._rendered_config_id = None
         elif str(config.path) != self._rendered_path or id(config) != self._rendered_config_id:
@@ -147,7 +153,9 @@ class EngineConfigPane(Pane):
             draft = self._parse_text(draft_text)
             editor.display = draft is None
             self.query_one("#config-form", Vertical).display = draft is not None
-            self.query_one("#toggle-json", HotZone).update("Structured form" if draft is None else "Advanced JSON")
+            self.query_one("#toggle-json", HotZone).update(
+                tr("engine_config.action.structured_form" if draft is None else "engine_config.action.advanced_json")
+            )
             if draft is not None:
                 self._load_form(draft)
                 if (
@@ -163,13 +171,19 @@ class EngineConfigPane(Pane):
             note = "; ".join(f"{item.level}: {item.path or 'config'}: {item.message}" for item in issues)
             if draft is not None:
                 self.query_one("#config-status", Static).update(
-                    escape(f"Loaded {config.path.name} · {note or 'Ready'}")
+                    escape(
+                        tr(
+                            "engine_config.status.loaded",
+                            name=config.path.name,
+                            note=note or tr("engine_config.status.ready"),
+                        )
+                    )
                 )
         managed = bool(state.engine_managed)
         self._can_restart = managed and state.engine.reachable and state.engine_state not in ("down", "error")
         self.query_one("#config-apply-restart", HotZone).display = self._can_restart and config is not None
         self.query_one("#attached-restart-hint", Static).update(
-            "" if managed else "Attached mode: save config edits, then restart Basalt manually to apply them."
+            "" if managed else tr("engine_config.status.attached_hint")
         )
 
     def _scan_configs(self) -> None:
@@ -215,7 +229,9 @@ class EngineConfigPane(Pane):
                 self._load_form(data)
             editor.display = not advanced
             form.display = advanced
-            event.hot_zone.update("Structured form" if not advanced else "Advanced JSON")
+            event.hot_zone.update(
+                tr("engine_config.action.structured_form" if not advanced else "engine_config.action.advanced_json")
+            )
         elif widget_id == "reload-config":
             config = getattr(app, "open_config", None)
             if config is not None:
@@ -234,9 +250,7 @@ class EngineConfigPane(Pane):
                 model = self._selected_model(document)
                 alias = model.get("alias")
                 if not isinstance(alias, str) or not alias.strip() or re.search(r'[<>:"/\\|?*\x00-\x1f]', alias):
-                    self.query_one("#config-status", Static).update(
-                        "Enter a filename-safe model alias, or use Save as."
-                    )
+                    self.query_one("#config-status", Static).update(tr("engine_config.error.alias"))
                     return
                 dirs = app.settings.engine.config_dirs
                 weight = Path(str(model.get("model", "")))
@@ -245,20 +259,16 @@ class EngineConfigPane(Pane):
                 elif weight.is_absolute():
                     directory = weight.parent
                 else:
-                    self.query_one("#config-status", Static).update(
-                        "Set a config directory, use an absolute model path, or use Save as."
-                    )
+                    self.query_one("#config-status", Static).update(tr("engine_config.error.no_dir"))
                     return
                 target = str(directory / f"{alias.strip()}-Config.json")
             else:
                 target = self.query_one("#save-as-path", Input).value.strip().strip('"')
                 if not target:
-                    self.query_one("#config-status", Static).update("Enter a path for Save as.")
+                    self.query_one("#config-status", Static).update(tr("engine_config.error.save_as_path"))
                     return
             if target.lower().endswith(".totals.json"):
-                self.query_one("#config-status", Static).update(
-                    "Choose a config filename; .totals.json is reserved for statistics."
-                )
+                self.query_one("#config-status", Static).update(tr("engine_config.error.totals"))
                 return
             self.post_message(EngineConfigSave(target, document, save_as=True))
         elif widget_id == "config-apply-restart":
@@ -274,17 +284,15 @@ class EngineConfigPane(Pane):
             data: Any = json.loads(text)
         except json.JSONDecodeError as exc:
             self.query_one("#config-status", Static).update(
-                escape(f"Invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}")
+                escape(tr("engine_config.error.json", line=exc.lineno, column=exc.colno, message=exc.msg))
             )
             return None
         if not isinstance(data, dict):
-            self.query_one("#config-status", Static).update("Config JSON must be one object.")
+            self.query_one("#config-status", Static).update(tr("engine_config.error.not_object"))
             return None
         models = data.get("models")
         if not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict):
-            self.query_one("#config-status", Static).update(
-                "Each config must contain exactly one model. Existing files are unchanged."
-            )
+            self.query_one("#config-status", Static).update(tr("engine_config.error.models"))
             return None
         return data
 
@@ -299,7 +307,7 @@ class EngineConfigPane(Pane):
         if config is None or not self._can_restart:
             return
         if self._restart_save_pending is not None:
-            self.query_one("#config-status", Static).update("Saving config before restart…")
+            self.query_one("#config-status", Static).update(tr("engine_config.status.saving_before_restart"))
             return
         document = self._parse_editor()
         if document is None:
@@ -322,7 +330,7 @@ class EngineConfigPane(Pane):
             "screen": self.app.screen,
         }
         self._restart_save_ticks = 0
-        self.query_one("#config-status", Static).update("Saving edited config before restart…")
+        self.query_one("#config-status", Static).update(tr("engine_config.status.saving_edited"))
         self.post_message(EngineConfigSave(str(config.path), document))
         self._restart_save_timer = self.set_interval(0.01, self._check_apply_save)
 
@@ -334,24 +342,24 @@ class EngineConfigPane(Pane):
             return
         config = pending["config"]
         if self.app.open_config is not config:
-            self._cancel_apply_save("Selected config changed; restart cancelled.")
+            self._cancel_apply_save(tr("engine_config.status.restart_cancelled_changed"))
             return
         if config.loaded_hash == pending["expected_hash"]:
             timer.pause()
             self._restart_save_pending = None
             self._restart_save_timer = None
             if not self._can_restart:
-                self.query_one("#config-status", Static).update("Config saved.")
+                self.query_one("#config-status", Static).update(tr("engine_config.status.saved"))
                 return
-            self.query_one("#config-status", Static).update("Config saved; confirm to restart Basalt.")
+            self.query_one("#config-status", Static).update(tr("engine_config.status.saved_confirm_restart"))
             self.post_message(EngineAction("restart"))
             return
         if self.app.screen is not pending["screen"]:
-            self._cancel_apply_save("Config save failed; restart was not requested.")
+            self._cancel_apply_save(tr("engine_config.status.save_failed"))
             return
         self._restart_save_ticks += 1
         if self._restart_save_ticks >= 500:
-            self._cancel_apply_save("Config save did not complete; restart was not requested.")
+            self._cancel_apply_save(tr("engine_config.status.save_incomplete"))
 
     def _cancel_apply_save(self, detail: str) -> None:
         """Stop waiting after a shell error or timeout; never send a restart."""
@@ -389,7 +397,9 @@ class EngineConfigPane(Pane):
                 device.display = selected
                 if selected:
                     device.value = str(value)
-            self.query_one(f"#choice-{field}-{option}", HotZone).update(("● " if selected else "○ ") + option.title())
+            self.query_one(f"#choice-{field}-{option}", HotZone).update(
+                ("● " if selected else "○ ") + tr(f"engine_config.choice.{option}")
+            )
 
     def _apply_form(self) -> bool:
         """Merge structured controls into the draft, leaving invalid typed values visible."""
@@ -400,7 +410,7 @@ class EngineConfigPane(Pane):
         engine = data.setdefault("engine", {})
         models = data.get("models")
         if not isinstance(server, dict) or not isinstance(engine, dict) or not isinstance(models, list):
-            self.query_one("#config-status", Static).update("Raw JSON needs object server/engine and array models.")
+            self.query_one("#config-status", Static).update(tr("engine_config.error.raw_shape"))
             return False
         try:
             values: dict[str, Any] = {}
@@ -410,7 +420,7 @@ class EngineConfigPane(Pane):
                     if field == "vision" and type(choice) is int:
                         device = self.query_one("#vision-device", Input).value.strip()
                         if not device.isdecimal():
-                            raise ValueError("Enter a non-negative Vision GPU index.")
+                            raise ValueError(tr("engine_config.error.vision_index"))
                         choice = int(device)
                     values[field] = "" if choice is None else choice
                     continue
@@ -421,11 +431,11 @@ class EngineConfigPane(Pane):
                     value = ""
                 elif field == "max-running":
                     if not raw.isdecimal() or not 1 <= int(raw) <= 64:
-                        raise ValueError("max-running must be an integer from 1 to 64.")
+                        raise ValueError(tr("engine_config.error.max_running"))
                     value: Any = int(raw)
                 elif field in {"port", "max-context"}:
                     if not raw.isdecimal() or int(raw) < 1:
-                        raise ValueError(f"{field} must be a positive integer.")
+                        raise ValueError(tr("engine_config.error.positive_int", field=field))
                     value = int(raw)
                 elif field in {"host", "model", "alias"}:
                     value = raw
@@ -453,7 +463,7 @@ class EngineConfigPane(Pane):
         self.query_one("#config-editor", TextArea).text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
         if self.app.open_config is not None:
             setattr(self.app.open_config, "_ui_draft_text", self.query_one("#config-editor", TextArea).text)  # noqa: B010
-        self.query_one("#config-status", Static).update("Draft updated; Save to validate and write.")
+        self.query_one("#config-status", Static).update(tr("engine_config.status.draft_updated"))
         return True
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -496,17 +506,17 @@ def _field_id(key: str) -> str:
 
 
 _FORM_FIELDS = (
-    ("host", "Server host"),
-    ("port", "Server port"),
-    ("model", "Model file"),
-    ("alias", "Model alias"),
-    ("max-running", "Max running (1–64)"),
-    ("vision", "Vision"),
-    ("max-context", "Max context"),
-    ("kv-pool", "KV pool"),
-    ("more-samplers", "More samplers"),
-    ("grammar", "Accept GBNF constraints"),
-    ("gpu", "GPU"),
-    ("gpu-mode", "GPU mode"),
-    ("reasoning-effort", "Reasoning effort"),
+    ("host", "engine_config.field.host"),
+    ("port", "engine_config.field.port"),
+    ("model", "engine_config.field.model"),
+    ("alias", "engine_config.field.alias"),
+    ("max-running", "engine_config.field.max-running"),
+    ("vision", "engine_config.field.vision"),
+    ("max-context", "engine_config.field.max-context"),
+    ("kv-pool", "engine_config.field.kv-pool"),
+    ("more-samplers", "engine_config.field.more-samplers"),
+    ("grammar", "engine_config.field.grammar"),
+    ("gpu", "engine_config.field.gpu"),
+    ("gpu-mode", "engine_config.field.gpu-mode"),
+    ("reasoning-effort", "engine_config.field.reasoning-effort"),
 )

@@ -16,6 +16,7 @@ from basalt_worker.config.settings import Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
 from basalt_worker.console import terminal_safe
 from basalt_worker.engine.ports import WorkerRefused
+from basalt_worker.i18n import tr
 from basalt_worker.tui.messages import FirstRunDone, SettingsSave
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -64,68 +65,64 @@ class SettingsPane(Pane):
         self._ordinary_inputs: dict[str, Input] = {}
 
     def compose(self) -> ComposeResult:
-        # Result lines carry exception text and the horde's account name: markup off so
-        # they show as they are, terminal_safe so a terminal obeys nothing in them.
-        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title", markup=False)
         yield Static("", id="first-run", classes="muted", markup=False)
         with VerticalScroll(id="settings-fields"):
-            with Collapsible(title="API keys", id="credentials", collapsed=False):
-                yield Static("Horde API key", classes="muted", markup=False)
-                yield Input(password=True, id="horde-key", placeholder="Enter Horde API key")
+            with Collapsible(title=tr("settings.section.api_keys"), id="credentials", collapsed=False):
+                yield Static(tr("settings.field.horde_key"), classes="muted", markup=False)
+                yield Input(password=True, id="horde-key", placeholder=tr("settings.placeholder.horde_key"))
                 with Horizontal(id="key-actions"):
-                    yield Button("Connect to Horde", id="validate-key", variant="primary")
-                    yield Button("Cancel key entry", id="cancel-key")
+                    yield Button(tr("settings.action.connect"), id="validate-key", variant="primary")
+                    yield Button(tr("settings.action.cancel_key"), id="cancel-key")
                 yield Static("", id="key-result", classes="muted", markup=False)
-                yield Static("Basalt API key · optional", classes="muted", markup=False)
-                yield Input(password=True, id="basalt-key", placeholder="Enter Basalt key")
-                yield Button("Save Basalt key", id="save-basalt-key")
-            for title, widget_id, password in (
-                ("Horde URL", "horde-url", False),
-                ("Worker name on Horde", "worker-name", False),
-                ("Horde poll interval (seconds)", "poll-interval", False),
-                ("Monitor interval (seconds)", "monitor-interval", False),
-                ("Models refresh interval (seconds)", "models-interval", False),
-                ("Engine mode", "engine-mode", False),
-                ("Basalt URL", "engine-url", False),
-                ("Basalt binary (blank = discover)", "engine-binary", False),
-                ("Python executable (blank = discover)", "engine-python", False),
-                ("Config directories (comma-separated)", "config-dirs", False),
-                ("Active config (blank = none)", "active-config", False),
-                ("Sampler policy", "sampler-policy", False),
-                ("Prompt thinking", "prompt-thinking", False),
-                ("Log level", "log-level", False),
+                yield Static(tr("settings.field.basalt_key"), classes="muted", markup=False)
+                yield Input(password=True, id="basalt-key", placeholder=tr("settings.placeholder.basalt_key"))
+                yield Button(tr("settings.action.save_basalt_key"), id="save-basalt-key")
+            for key, widget_id, password in (
+                ("settings.field.horde_url", "horde-url", False),
+                ("settings.field.worker_name", "worker-name", False),
+                ("settings.field.poll_interval", "poll-interval", False),
+                ("settings.field.monitor_interval", "monitor-interval", False),
+                ("settings.field.models_interval", "models-interval", False),
+                ("settings.field.engine_mode", "engine-mode", False),
+                ("settings.field.engine_url", "engine-url", False),
+                ("settings.field.engine_binary", "engine-binary", False),
+                ("settings.field.engine_python", "engine-python", False),
+                ("settings.field.config_dirs", "config-dirs", False),
+                ("settings.field.active_config", "active-config", False),
+                ("settings.field.sampler_policy", "sampler-policy", False),
+                ("settings.field.prompt_thinking", "prompt-thinking", False),
+                ("settings.field.log_level", "log-level", False),
             ):
-                yield Static(title, classes="muted", markup=False)
+                yield Static(tr(key), classes="muted", markup=False)
                 group = "mode" if widget_id == "engine-mode" else widget_id
                 if group in _CHOICES:
                     with Horizontal(id=widget_id, classes="settings-choice"):
                         for option in _CHOICES[group]:
-                            yield Button(option.title(), id=f"{group}-{option.lower()}", classes="choice-button")
+                            yield Button(
+                                tr(f"settings.choice.{option.lower()}"),
+                                id=f"{group}-{option.lower()}",
+                                classes="choice-button",
+                            )
                 else:
                     yield Input(id=widget_id, password=password)
         with Horizontal(id="settings-actions"):
-            yield Button("Save settings", id="save-settings", variant="primary")
-            yield Button("Cancel edits", id="cancel-edits")
+            yield Button(tr("settings.action.save"), id="save-settings", variant="primary")
+            yield Button(tr("settings.action.cancel_edits"), id="cancel-edits")
         yield Static("", id="settings-result", classes="muted", markup=False)
 
     def render_state(self, state: UiState) -> None:
         if self._submitted_settings is not None and state.settings is self._submitted_settings:
             engine_changed = self._settings.engine != self._submitted_settings.engine
             self.query_one("#settings-result", Static).update(
-                "Settings saved. Quit and reopen BasaltWorker to use the new engine settings."
-                if engine_changed
-                else "Settings saved."
+                tr("settings.status.saved_engine_changed") if engine_changed else tr("settings.status.saved")
             )
             self._submitted_settings = None
         settings = state.settings or self._settings
         changed = settings != self._settings
         self._settings = settings
         self._unconfigured = state.worker_state == "unconfigured"
-        self.query_one("#first-run", Static).update(
-            "First run: save any settings first. Connecting enables jobs as soon as the engine is ready."
-            if self._unconfigured
-            else ""
-        )
+        self.query_one("#first-run", Static).update(tr("settings.status.first_run") if self._unconfigured else "")
         if changed or not self._initialized:
             self._fill(settings)
             if not self._initialized:
@@ -173,7 +170,7 @@ class SettingsPane(Pane):
         for option in _CHOICES[group]:
             button = self.query_one(f"#{group}-{option.lower()}", Button)
             button.variant = "primary" if option == value else "default"
-            button.label = ("● " if option == value else "○ ") + option.title()
+            button.label = ("● " if option == value else "○ ") + tr(f"settings.choice.{option.lower()}")
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.has_class("choice-button") and event.button.id:
@@ -190,12 +187,12 @@ class SettingsPane(Pane):
                     )
             case "cancel-key":
                 if self._key_committing:
-                    self.query_one("#key-result", Static).update("Credential installation is committing; please wait.")
+                    self.query_one("#key-result", Static).update(tr("settings.status.committing"))
                     return
                 if self._key_worker is not None:
                     self._key_worker.cancel()
                 self.query_one("#horde-key", Input).value = ""
-                self.query_one("#key-result", Static).update("Cancelled; key was not saved.")
+                self.query_one("#key-result", Static).update(tr("settings.status.cancelled_not_saved"))
             case "save-basalt-key":
                 field = self.query_one("#basalt-key", Input)
                 if field.value.strip():
@@ -204,26 +201,24 @@ class SettingsPane(Pane):
                         save_secrets(Secrets(old.horde_api_key, field.value.strip()))
                     except (OSError, SettingsError) as exc:
                         self.query_one("#settings-result", Static).update(
-                            f"Credential not saved: {terminal_safe(str(exc))}"
+                            tr("settings.status.basalt_not_saved", error=terminal_safe(str(exc)))
                         )
                     else:
                         field.value = ""
-                        self.query_one("#settings-result", Static).update(
-                            "Basalt key saved. Quit and reopen BasaltWorker to use it."
-                        )
+                        self.query_one("#settings-result", Static).update(tr("settings.status.basalt_saved"))
             case "save-settings":
                 self._save()
             case "cancel-edits":
                 self._fill(self._settings)
-                self.query_one("#settings-result", Static).update("Edits cancelled.")
+                self.query_one("#settings-result", Static).update(tr("settings.status.edits_cancelled"))
 
     async def _validate_key(self, key: str, url: str) -> None:
         result = self.query_one("#key-result", Static)
         if not key:
-            result.update("Enter a key first.")
+            result.update(tr("settings.status.enter_key"))
             self._key_worker = None
             return
-        result.update("Validating account…")
+        result.update(tr("settings.status.validating"))
         try:
             worker = get_current_worker()
 
@@ -231,7 +226,7 @@ class SettingsPane(Pane):
                 self._key_committing = committing
                 self.query_one("#cancel-key", Button).disabled = committing
                 if committing:
-                    result.update("Saving credential and enabling the worker…")
+                    result.update(tr("settings.status.saving_credential"))
 
             account = await self.app.save_horde_key(
                 key,
@@ -240,12 +235,14 @@ class SettingsPane(Pane):
                 commit_state=set_commit_state,
             )
         except asyncio.CancelledError:
-            result.update("Cancelled; key was not saved.")
+            result.update(tr("settings.status.cancelled_not_saved"))
         except (ValueError, ValidationError, SettingsError, OSError, WorkerRefused) as exc:
-            result.update(f"Key not saved: {terminal_safe(str(exc))}")
+            result.update(tr("settings.status.key_not_saved", error=terminal_safe(str(exc))))
         else:
             self.query_one("#horde-key", Input).value = ""
-            result.update(f"Validated for {terminal_safe(str(account.get('username', 'account')))}; key saved.")
+            result.update(
+                tr("settings.status.validated", username=terminal_safe(str(account.get("username", "account"))))
+            )
         finally:
             self._key_worker = None
 
@@ -277,7 +274,9 @@ class SettingsPane(Pane):
             d["ui"]["log_level"] = self._choices["log-level"]
             settings = Settings.model_validate(d)
         except (ValueError, ValidationError) as exc:
-            self.query_one("#settings-result", Static).update(f"Not saved: {terminal_safe(str(exc))}")
+            self.query_one("#settings-result", Static).update(
+                tr("settings.status.not_saved", error=terminal_safe(str(exc)))
+            )
             return
         self._submitted_settings = settings
         self.query_one("#settings-result", Static).update("")

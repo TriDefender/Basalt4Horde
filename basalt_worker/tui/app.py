@@ -45,6 +45,7 @@ from basalt_worker.config.settings import CardOverrideSettings, HordeSettings, S
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
 from basalt_worker.engine.events import AlertEvent, Event, LogEvent
 from basalt_worker.engine.ports import EngineError, SupervisorPort, WorkerRefused
+from basalt_worker.i18n import state_label, tr, use_language
 from basalt_worker.tui.levels import engine_pill_level, worker_pill_level
 from basalt_worker.tui.messages import (
     AlertDismiss,
@@ -69,6 +70,7 @@ from basalt_worker.tui.modals import Confirm, TextInput
 from basalt_worker.tui.panes import Pane, pane_class
 from basalt_worker.tui.store import Store
 from basalt_worker.tui.widgets import ClickableRow, HotZone, Pill
+from basalt_worker.tui.widgets.hot_zone import localized_bindings
 
 __all__ = ["BridgeApp", "ErrorDialog", "bridge_error_text"]
 
@@ -79,14 +81,11 @@ _CREDENTIAL_INSTALL_TIMEOUT_S = 45.0
 #: The smallest terminal the interface is laid out for; below it the overlay takes over.
 MIN_SIZE = (80, 24)
 
-#: The engine actions that ask before they run: the dialog title and the sentence saying what happens.
+#: The engine actions that ask before they run: the translation keys of the dialog title and the sentence saying what happens.
 _ENGINE_ACTION_CONFIRMATIONS: dict[str, tuple[str, str]] = {
-    "stop": ("Stop the engine?", "The engine stops and stays down until it is launched again."),
-    "restart": (
-        "Restart the engine?",
-        "The engine restarts; in managed mode the worker pauses around it.",
-    ),
-    "switch_model": ("Switch the model?", "The engine loads another model; serving pauses while it loads."),
+    "stop": ("shell.confirm.engine.stop.title", "shell.confirm.engine.stop.body"),
+    "restart": ("shell.confirm.engine.restart.title", "shell.confirm.engine.restart.body"),
+    "switch_model": ("shell.confirm.engine.switch_model.title", "shell.confirm.engine.switch_model.body"),
 }
 
 
@@ -103,22 +102,31 @@ def bridge_error_text(exc: BaseException) -> tuple[str, str]:
     """
     try:
         if isinstance(exc, WorkerRefused):
-            return ("Refused", exc.reason)
+            return (tr("shell.error.refused"), exc.reason)
         if isinstance(exc, EngineError):
-            return (f"{exc.action} refused", exc.message)
+            return (tr("shell.error.action_refused", action=exc.action), exc.message)
         if isinstance(exc, HordeError):
             if exc.status == 0:
-                return ("No reply from Horde", "The result is unknown. Refresh the worker record before retrying.")
-            return ("The horde refused", f"status {exc.status}, rc {exc.rc}: {exc.message}")
+                return (tr("shell.error.horde_no_reply.title"), tr("shell.error.horde_no_reply.body"))
+            return (
+                tr("shell.error.horde_refused.title"),
+                tr("shell.error.horde_refused.body", status=exc.status, rc=exc.rc, message=exc.message),
+            )
         if isinstance(exc, ConfigConflictError):
-            return ("Config changed on disk", f"{exc} — Reload, or use Save as.")
+            return (tr("shell.error.config_changed.title"), tr("shell.error.config_changed.body", detail=exc))
         if isinstance(exc, (SettingsError, ValidationError)):
-            return ("Invalid settings", str(exc))
+            return (tr("shell.error.invalid_settings.title"), str(exc))
         if isinstance(exc, OSError):
-            return ("File error", f"{type(exc).__name__}: {exc}")
-        return (type(exc).__name__, str(exc) or "no details")
+            return (tr("shell.error.file_error.title"), f"{type(exc).__name__}: {exc}")
+        return (type(exc).__name__, str(exc) or tr("shell.error.no_details"))
     except Exception as fallback:  # noqa: BLE001 - this function never raises
-        return (type(fallback).__name__, "no details")
+        return (type(fallback).__name__, tr("shell.error.no_details"))
+
+
+def _error_alert_key(key: str, **values: object) -> str:
+    """The alert dedup key of an error dialog: the English copy, whatever the display language."""
+    with use_language("en"):
+        return f"action-error:{tr(key, **values)}"
 
 
 class ErrorDialog(ModalScreen[None]):
@@ -131,6 +139,8 @@ class ErrorDialog(ModalScreen[None]):
 
     AUTO_FOCUS = "#ok"
     BINDINGS = [("escape", "close", "Close")]
+    #: English binding descriptions → translation keys, resolved when the dialog is built.
+    BINDING_TEXT_KEYS = {"Close": "shell.key.close"}
     CSS = """
     ErrorDialog {
         align: center middle;
@@ -153,6 +163,7 @@ class ErrorDialog(ModalScreen[None]):
 
     def __init__(self, title: str, body: str) -> None:
         super().__init__()
+        self._bindings = localized_bindings(self._bindings, self.BINDING_TEXT_KEYS)
         self.title_text = title
         self.body_text = body
 
@@ -160,7 +171,7 @@ class ErrorDialog(ModalScreen[None]):
         with Vertical(id="dialog"):
             yield Static(escape(self.title_text), id="title", classes="section-title")
             yield Static(escape(self.body_text), shrink=True, id="body")
-            yield Button(escape("OK"), id="ok")
+            yield Button(escape(tr("shell.modal.ok")), id="ok")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Close on the OK button."""
@@ -227,7 +238,12 @@ def _background_write(
         if type(previous) is type(message) and previous is not None and vars(previous) == vars(message):
             return
         if app._pending_writes >= 32:
-            app.add_alert("warning", "Action not queued", "Wait for pending actions to finish.", "command-queue")
+            app.add_alert(
+                "warning",
+                tr("shell.alert.queue_full.title"),
+                tr("shell.alert.queue_full.body"),
+                "command-queue",
+            )
             return
         app._pending_writes += 1
         app._last_write = message
@@ -367,6 +383,21 @@ class BridgeApp(App[None]):
         ("ctrl+q", "request_quit", "Quit/exit"),
     ]
 
+    #: English binding descriptions → translation keys, resolved when the app is built
+    #: (the class-level ``BINDINGS`` stays English so importing never locks a language).
+    BINDING_TEXT_KEYS = {
+        "Dashboard": "shell.key.dashboard",
+        "Jobs": "nav.jobs",
+        "Models": "shell.nav.model_card",
+        "Engine": "nav.engine",
+        "Settings": "shell.key.settings",
+        "Logs": "shell.key.logs",
+        "Start/stop": "shell.key.toggle_worker",
+        "Refresh": "shell.key.refresh",
+        "Help": "nav.help",
+        "Quit/exit": "shell.key.quit",
+    }
+
     #: Parent destinations for panes that remain available as secondary screens.
     PANE_PARENT = {
         "dashboard": "dashboard",
@@ -399,6 +430,7 @@ class BridgeApp(App[None]):
         first_run: bool = False,
     ) -> None:
         super().__init__()
+        self._bindings = localized_bindings(self._bindings, self.BINDING_TEXT_KEYS)
         self.title = "BasaltWorker"
         self._supervisor_ref = supervisor
         self._store = store if store is not None else Store(Settings())
@@ -471,16 +503,14 @@ class BridgeApp(App[None]):
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
                 for name in self.PRIMARY_PANES:
-                    title = {
-                        "model_card": "Models",
-                        "logs": "Logs",
-                    }.get(name, pane_class(name).TITLE)
-                    yield ClickableRow((title,), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
+                    # The sidebar's short labels ("Models", "Logs") differ from the pane
+                    # titles ("Model card", "Log"); those carry their own shell.nav keys.
+                    label = tr(f"shell.nav.{name}") if name in ("model_card", "logs") else tr(f"nav.{name}")
+                    yield ClickableRow((label,), id=f"nav-{name}", message=lambda name=name: PaneOpen(name))
                     if name == "dashboard":
                         for child in ("horde", "worker"):
-                            child_cls = pane_class(child)
                             child_row = ClickableRow(
-                                (f"  {child_cls.TITLE}",),
+                                ("  " + tr(f"nav.{child}"),),
                                 id=f"nav-{child}",
                                 message=lambda child=child: PaneOpen(child),
                             )
@@ -488,7 +518,7 @@ class BridgeApp(App[None]):
                             yield child_row
                     elif name == "engine":
                         child_row = ClickableRow(
-                            ("  Config & weights",),
+                            (f"  {tr('shell.nav.engine_config')}",),
                             id="nav-engine-config",
                             message=lambda: PaneOpen("engine_config"),
                         )
@@ -566,14 +596,14 @@ class BridgeApp(App[None]):
     def _update_request_status(self) -> None:
         if self.is_mounted:
             for status in self.query("#request-status"):
-                status.update(f" · Pending: {self._pending_writes}" if self._pending_writes else "")
+                status.update(tr("shell.header.pending", count=self._pending_writes) if self._pending_writes else "")
 
     def _refresh_ui(self) -> None:
         """Bring the header (name, pills, kudos), the sidebar selection and the pane up to date."""
         state = self._store.state
         self.query_one("#worker-name", Static).update(escape(self.settings.worker.name))
-        self.query_one("#worker-pill", Pill).set(state.worker_state, worker_pill_level(state.worker_state))
-        self.query_one("#engine-pill", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
+        self.query_one("#worker-pill", Pill).set(state_label(state.worker_state), worker_pill_level(state.worker_state))
+        self.query_one("#engine-pill", Pill).set(state_label(state.engine_state), engine_pill_level(state.engine_state))
         self.query_one("#kudos", Static).update(_kudos_text(state.session))
         self._mark_sidebar()
         if self._pane_widget is not None and self._pane_widget.is_mounted:
@@ -647,8 +677,13 @@ class BridgeApp(App[None]):
         overlay.screen.set_class(too_small, "-too-small")
         if too_small:
             overlay.update(
-                f"Terminal too small — BasaltWorker needs at least {MIN_SIZE[0]}×{MIN_SIZE[1]};"
-                f" this terminal is {size.width}×{size.height}."
+                tr(
+                    "shell.overlay.too_small",
+                    need_w=MIN_SIZE[0],
+                    need_h=MIN_SIZE[1],
+                    have_w=size.width,
+                    have_h=size.height,
+                )
             )
 
     # --- dialogs ---------------------------------------------------------------------
@@ -696,12 +731,18 @@ class BridgeApp(App[None]):
         """Ask for one line through :class:`~basalt_worker.tui.modals.TextInput`; awaited."""
         return await self._wait_for_screen(TextInput(title, label, **kwargs))
 
-    def show_error(self, title: str, body: str) -> None:
-        """Show a one-button error dialog; the shell keeps running behind it."""
+    def show_error(self, title: str, body: str, *, dedup_key: str | None = None) -> None:
+        """Show a one-button error dialog; the shell keeps running behind it.
+
+        While a modal screen is up the error becomes an alert instead, replacing
+        alerts that share the same key. ``dedup_key`` pins that identity; internal
+        callers pass :func:`_error_alert_key` (the English copy) so alert identity
+        is independent of the display language. The default keys on the title.
+        """
         if self._quit_requested:
             return
         if isinstance(self.screen, ModalScreen):
-            self.add_alert("error", title, body, key=f"action-error:{title}")
+            self.add_alert("error", title, body, key=dedup_key or f"action-error:{title}")
             return
         self.push_screen(ErrorDialog(title, body))
 
@@ -711,11 +752,18 @@ class BridgeApp(App[None]):
 
     def _show_exception(self, exc: BaseException) -> None:
         """Show the error dialog for ``exc``."""
-        self.show_error(*self.bridge_error(exc))
+        title, body = self.bridge_error(exc)
+        with use_language("en"):
+            english_title, _ = self.bridge_error(exc)
+        self.show_error(title, body, dedup_key=f"action-error:{english_title}")
 
     def _show_not_connected(self) -> None:
         """The detached-shell error every runtime action shows."""
-        self.show_error("Not connected", "The runtime is not attached in this session.")
+        self.show_error(
+            tr("shell.error.not_connected.title"),
+            tr("shell.error.not_connected.body"),
+            dedup_key=_error_alert_key("shell.error.not_connected.title"),
+        )
 
     # --- alerts and log lines ----------------------------------------------------------
 
@@ -773,7 +821,7 @@ class BridgeApp(App[None]):
         try:
             account = await client.find_user()
         except HordeError as exc:
-            raise ValueError(f"the horde rejected the key (status {exc.status}, rc {exc.rc})") from exc
+            raise ValueError(tr("shell.error.horde_rejected_key", status=exc.status, rc=exc.rc)) from exc
         finally:
             await client.aclose()
         # A transport may complete after the user presses Cancel. Never let a late
@@ -814,7 +862,7 @@ class BridgeApp(App[None]):
             if commit_state is not None:
                 commit_state(False)
         self._horde_key = key
-        self.add_log("info", "horde API key saved and active in this session")
+        self.add_log("info", tr("shell.log.horde_key_saved"))
         return account
 
     # --- actions ---------------------------------------------------------------------
@@ -857,12 +905,14 @@ class BridgeApp(App[None]):
                 return
             drain = self.settings.worker.exit_drain_timeout_s
             if self._store.state.worker_state in ("online", "starting", "draining"):
-                body = f"Running jobs finish first (up to {drain:g} s); the horde is then told the worker is in maintenance."
+                body = tr("shell.confirm.quit.body.draining", drain=f"{drain:g}")
             elif self._store.state.worker_state in ("stopped", "unconfigured"):
-                body = "BasaltWorker will close."
+                body = tr("shell.confirm.quit.body.stopped")
             else:
-                body = "The horde is told the worker is in maintenance."
-            if not await self.ask("Quit BasaltWorker?", body, confirm_label="Quit", danger=True):
+                body = tr("shell.confirm.quit.body.default")
+            if not await self.ask(
+                tr("shell.confirm.quit.title"), body, confirm_label=tr("shell.action.quit"), danger=True
+            ):
                 return
             self.post_message(QuitRequested())
 
@@ -900,7 +950,9 @@ class BridgeApp(App[None]):
         try:
             await supervisor.start_worker()
         except WorkerRefused as exc:
-            self.show_error("Start refused", exc.reason)
+            self.show_error(
+                tr("shell.error.start_refused"), exc.reason, dedup_key=_error_alert_key("shell.error.start_refused")
+            )
 
     async def worker_stop(self, message: WorkerStop) -> None:
         """``WorkerStop``: confirm first, then stop (optionally into maintenance).
@@ -920,10 +972,10 @@ class BridgeApp(App[None]):
             if not claimed:
                 return
             drain = self.settings.worker.stop_drain_timeout_s
-            body = (
-                f"Running jobs finish first (up to {drain:g} s). The horde is then told the worker is in maintenance."
-            )
-            if not await self.ask("Stop the worker?", body, confirm_label="Stop", danger=True):
+            body = tr("shell.confirm.stop.body", drain=f"{drain:g}")
+            if not await self.ask(
+                tr("shell.confirm.stop.title"), body, confirm_label=tr("shell.action.stop"), danger=True
+            ):
                 return
             self.post_message(StopRequested(maintenance=message.maintenance, message=message.message))
 
@@ -961,8 +1013,8 @@ class BridgeApp(App[None]):
             if not claimed:
                 return
             text = message.message or self.settings.worker.maintenance_message
-            question = f"The worker stops; running jobs finish first. The horde is told: {text}."
-            if not await self.ask("Maintenance on?", question, danger=True):
+            question = tr("shell.confirm.maintenance.body", text=text)
+            if not await self.ask(tr("shell.confirm.maintenance.title"), question, danger=True):
                 return
             self.post_message(MaintenanceRequested(on=True, message=message.message))
 
@@ -995,7 +1047,11 @@ class BridgeApp(App[None]):
             if exc.status == 0:
                 self._show_exception(exc)
             else:
-                self.show_error("The horde refused the change", f"status {exc.status}, rc {exc.rc}: {exc.message}")
+                self.show_error(
+                    tr("shell.error.horde_change_refused.title"),
+                    tr("shell.error.horde_refused.body", status=exc.status, rc=exc.rc, message=exc.message),
+                    dedup_key=_error_alert_key("shell.error.horde_change_refused.title"),
+                )
             return
         except WorkerRefused as exc:
             self._show_exception(exc)
@@ -1024,9 +1080,13 @@ class BridgeApp(App[None]):
             if not claimed:
                 return
             name = self.settings.worker.name
-            question = f"This deletes '{name}' and its statistics on the horde. Type the worker's name to confirm."
+            question = tr("shell.confirm.delete.body", name=name)
             if not await self.ask(
-                "Delete this worker?", question, confirm_label="Delete", danger=True, require_text=name
+                tr("shell.confirm.delete.title"),
+                question,
+                confirm_label=tr("shell.action.delete"),
+                danger=True,
+                require_text=name,
             ):
                 return
             self.post_message(DeleteRequested(confirm_name=message.confirm_name))
@@ -1069,7 +1129,12 @@ class BridgeApp(App[None]):
                 self._refresh_ui()
         except HordeError as exc:
             if (url, key) == (self.settings.horde.url, self._horde_key):
-                self.add_alert("warning", "Horde unreachable", f"status {exc.status}, rc {exc.rc}", key="horde-refresh")
+                self.add_alert(
+                    "warning",
+                    tr("shell.alert.horde_unreachable.title"),
+                    tr("shell.error.horde_refused.status", status=exc.status, rc=exc.rc),
+                    key="horde-refresh",
+                )
         finally:
             self._refresh_pending = False
 
@@ -1079,7 +1144,11 @@ class BridgeApp(App[None]):
         if self.read_only:
             return
         if message.field not in CardOverrideSettings.model_fields:
-            self.show_error("Unknown card field", f"'{message.field}' is not an override the model card accepts.")
+            self.show_error(
+                tr("shell.error.unknown_card_field.title"),
+                tr("shell.error.unknown_card_field.body", field=message.field),
+                dedup_key=_error_alert_key("shell.error.unknown_card_field.title"),
+            )
             return
         dump = self.settings.model_dump()
         dump["card"][message.field] = message.value
@@ -1130,8 +1199,8 @@ class BridgeApp(App[None]):
         with self._dialog_flow() as claimed:
             if not claimed:
                 return
-            title, body = _ENGINE_ACTION_CONFIRMATIONS[message.action]
-            if not await self.ask(title, body, danger=True):
+            title_key, body_key = _ENGINE_ACTION_CONFIRMATIONS[message.action]
+            if not await self.ask(tr(title_key), tr(body_key), danger=True):
                 return
             self.post_message(EngineActionRequested(message.action, message.payload))
 
@@ -1147,9 +1216,13 @@ class BridgeApp(App[None]):
         try:
             answer = await supervisor.engine_action(message.action, message.payload)
         except EngineError as exc:
-            self.show_error(f"{message.action} refused", exc.message)
+            self.show_error(
+                tr("shell.error.action_refused", action=message.action),
+                exc.message,
+                dedup_key=_error_alert_key("shell.error.action_refused", action=message.action),
+            )
             return
-        self.add_log("info", f"engine action '{message.action}' answered: {answer}")
+        self.add_log("info", tr("shell.log.engine_action", action=message.action, answer=answer))
 
     async def engine_config_select(self, message: EngineConfigSelect) -> None:
         """``EngineConfigSelect``: load the config at the message's path into the editor."""
@@ -1173,24 +1246,40 @@ class BridgeApp(App[None]):
             return
         config = self._open_config
         if config is None:
-            self.show_error("No config open", "Open a config file before saving.")
+            self.show_error(
+                tr("shell.error.no_config.title"),
+                tr("shell.error.no_config.body"),
+                dedup_key=_error_alert_key("shell.error.no_config.title"),
+            )
             return
         path = Path(message.path)
         if path != config.path:
-            self.show_error("Wrong file", f"The editor is open on {config.path}, not on {path}.")
+            self.show_error(
+                tr("shell.error.wrong_file.title"),
+                tr("shell.error.wrong_file.body", open_path=config.path, path=path),
+                dedup_key=_error_alert_key("shell.error.wrong_file.title"),
+            )
             return
         issues = basalt_config.validate_for_save(message.document)
         errors = [issue for issue in issues if issue.level == "error"]
         if errors:
             self._config_issues = issues
             listing = "; ".join(f"{issue.path}: {issue.message}" for issue in errors)
-            self.show_error("The config was not saved", listing)
+            self.show_error(
+                tr("shell.error.config_unsaved.title"),
+                listing,
+                dedup_key=_error_alert_key("shell.error.config_unsaved.title"),
+            )
             return
         try:
             config.data = dict(message.document)
             written = basalt_config.save(config)
         except ConfigConflictError as exc:
-            self.show_error("Config changed on disk", f"{exc} — Reload, or use Save as.")
+            self.show_error(
+                tr("shell.error.config_changed.title"),
+                tr("shell.error.config_changed.body", detail=exc),
+                dedup_key=_error_alert_key("shell.error.config_changed.title"),
+            )
             return
         except OSError as exc:
             self._show_exception(exc)
@@ -1199,7 +1288,7 @@ class BridgeApp(App[None]):
         dump = self.settings.model_dump()
         dump["engine"]["active_config"] = str(config.path)
         await self._apply_settings(Settings.model_validate(dump))
-        self.add_log("info", f"engine config saved ({written}); restart Basalt to apply it")
+        self.add_log("info", tr("shell.log.config_saved", path=written))
 
     async def _save_config_destination(self, message: EngineConfigSave) -> None:
         with self._dialog_flow() as claimed:
@@ -1207,12 +1296,20 @@ class BridgeApp(App[None]):
                 return
             path = Path(message.path).absolute()
             if path.suffix.lower() != ".json":
-                self.show_error("Config not saved", "Choose a filename ending in .json.")
+                self.show_error(
+                    tr("shell.error.config_not_saved.title"),
+                    tr("shell.error.config_not_saved.body_json"),
+                    dedup_key=_error_alert_key("shell.error.config_not_saved.title"),
+                )
                 return
             issues = basalt_config.validate_for_save(message.document)
             errors = [f"{issue.path}: {issue.message}" for issue in issues]
             if errors:
-                self.show_error("Config not saved", "; ".join(errors))
+                self.show_error(
+                    tr("shell.error.config_not_saved.title"),
+                    "; ".join(errors),
+                    dedup_key=_error_alert_key("shell.error.config_not_saved.title"),
+                )
                 return
             source = self._open_config
             try:
@@ -1221,10 +1318,17 @@ class BridgeApp(App[None]):
                 except FileNotFoundError:
                     digest = None
                 if source and source.path.resolve() == path.resolve() and source.loaded_hash != digest:
-                    self.show_error("Config changed on disk", "Reload it or choose another destination.")
+                    self.show_error(
+                        tr("shell.error.config_changed.title"),
+                        tr("shell.error.config_disk_changed.body"),
+                        dedup_key=_error_alert_key("shell.error.config_changed.title"),
+                    )
                     return
                 if digest is not None and not await self.ask(
-                    "Overwrite config?", str(path), confirm_label="Overwrite", danger=True
+                    tr("shell.confirm.overwrite.title"),
+                    str(path),
+                    confirm_label=tr("shell.action.overwrite"),
+                    danger=True,
                 ):
                     return
                 if self.read_only:
@@ -1240,7 +1344,7 @@ class BridgeApp(App[None]):
             dump["engine"]["active_config"] = str(path)
             await self._apply_settings(Settings.model_validate(dump))
             self._refresh_ui()
-            self.add_log("info", f"engine config saved ({path}); restart Basalt to apply it")
+            self.add_log("info", tr("shell.log.config_saved", path=path))
 
     async def job_select(self, message: JobSelect) -> None:
         """``JobSelect``: select (or clear) the job row in the store."""

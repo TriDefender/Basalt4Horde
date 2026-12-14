@@ -15,6 +15,13 @@ from __future__ import annotations
 import pytest
 
 from basalt_worker.engine import capabilities
+from basalt_worker.i18n import runtime
+
+
+@pytest.fixture(autouse=True)
+def _english_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Existing assertions describe the English UI, regardless of the test host."""
+    monkeypatch.setattr(runtime, "_default", "en")
 
 
 @pytest.fixture(autouse=True)

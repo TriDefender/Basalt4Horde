@@ -2,26 +2,78 @@
 
 Module-level imports stay light on purpose so ``basalt-worker --version`` prints the
 frozen identity line without pulling in Textual or the runtime; the heavy imports live
-inside the functions that need them.
+inside the functions that need them. Argparse help and the CLI's own stderr notes are
+translated at call time through :func:`basalt_worker.i18n.tr`, and ``main`` switches the
+output streams to UTF-8 first so a redirected Windows pipe (ANSI code page) cannot crash
+on the zh/fr/ru help.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
+from typing import NoReturn
 
 import httpx
 
 from basalt_worker.config.paths import CONFIG_DIR_ENV
 from basalt_worker.constants import BRIDGE_AGENT, __version__
+from basalt_worker.i18n import language, tr
 
 __all__ = ["VERSION_LINE", "main", "parse_args", "screenshots", "serve"]
 
 #: The exact line ``--version`` prints (built from the frozen identity, never a second literal).
 VERSION_LINE = f"basalt-worker {__version__} (bridge agent {BRIDGE_AGENT})"
+
+
+def _streams_to_utf8() -> None:
+    """Switch the process output streams to UTF-8 before the first translated byte.
+
+    A redirected Windows pipe defaults to the ANSI code page, which cannot encode the
+    zh/fr/ru help: printing there would raise UnicodeEncodeError mid-help. UTF-8 covers
+    every message. Streams without ``reconfigure`` (test captures, a windowed exe's
+    ``None``) are left alone, as are streams that were already written to.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            # Detached or already-used streams keep their original encoding.
+            with contextlib.suppress(OSError, ValueError):
+                # Preserve the console's startup error policy when changing codecs.
+                reconfigure(encoding="utf-8", errors=getattr(stream, "errors", None))
+
+
+class _HelpFormatter(argparse.HelpFormatter):
+    def add_usage(
+        self,
+        usage: str | None,
+        actions: Iterable[argparse.Action],
+        groups: Iterable[argparse._MutuallyExclusiveGroup],
+        prefix: str | None = None,
+    ) -> None:
+        super().add_usage(usage, actions, groups, prefix or tr("command.usage"))
+
+
+class _Parser(argparse.ArgumentParser):
+    """Localize argparse's framing without changing its process-wide gettext hooks."""
+
+    def error(self, message: str) -> NoReturn:
+        if language() == "en":
+            super().error(message)
+        if message.startswith("unrecognized arguments: "):
+            message = f"{tr('command.unknown')}: {message.partition(': ')[2]}"
+        elif message.startswith("argument "):
+            option, _, reason = message.removeprefix("argument ").partition(": ")
+            if reason == "expected one argument":
+                reason = tr("command.missing")
+            message = f"{option}: {reason}"
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: {tr('command.error')}: {message}\n")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -40,26 +92,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """
     from basalt_worker.tui.messages import PANE_NAMES
 
-    parser = argparse.ArgumentParser(
-        prog="basalt-worker",
-        description="BasaltWorker - the Basalt <-> AI-Horde text-worker bridge with a terminal interface.",
+    def pane_name(value: str) -> str:
+        if value not in PANE_NAMES and language() != "en":
+            raise argparse.ArgumentTypeError(tr("command.invalid", value=repr(value), names=", ".join(PANE_NAMES)))
+        return value
+
+    parser = _Parser(
+        prog="basalt-worker", description=tr("command.description"), add_help=False, formatter_class=_HelpFormatter
     )
-    parser.add_argument("--version", action="version", version=VERSION_LINE, help="print the version line and exit")
+    parser.add_argument("-h", "--help", action="help", help=tr("command.help"))
+    parser._optionals.title = tr("command.options")
+    parser.add_argument("--version", action="version", version=VERSION_LINE, help=tr("command.help_version"))
     parser.add_argument(
         "--config-dir",
         metavar="DIR",
-        help=f"use DIR as the configuration directory (sets {CONFIG_DIR_ENV} to its absolute path)",
+        help=tr("command.help_config_dir", env=CONFIG_DIR_ENV),
     )
     parser.add_argument(
         "--screenshot",
         metavar="PATH",
-        help="write one SVG screenshot per pane into PATH (a demo session) and exit",
+        help=tr("command.help_screenshot"),
     )
     parser.add_argument(
         "--pane",
         metavar="NAME",
+        type=pane_name,
         choices=list(PANE_NAMES),
-        help="with --screenshot: only this pane (one of: " + ", ".join(PANE_NAMES) + ")",
+        help=tr("command.help_pane", names=", ".join(PANE_NAMES)),
     )
     args = parser.parse_args(argv)
     if args.config_dir is not None:
@@ -128,7 +187,7 @@ async def serve(
     try:
         settings = load_settings()
     except SettingsError as exc:
-        print(f"basalt-worker: cannot load settings: {exc}", file=sys.stderr)
+        print(tr("command.error_settings", exc=exc), file=sys.stderr)
         return 2
     secrets = load_secrets()
     horde_key = resolve_horde_key(secrets)
@@ -143,7 +202,7 @@ async def serve(
     )
     store = Store(settings)
     if not runtime.owns_instance:
-        print("basalt-worker: another instance owns the worker; this session is read-only.", file=sys.stderr)
+        print(tr("command.error_readonly"), file=sys.stderr)
         store.apply(
             AlertEvent(
                 level="warning",
@@ -212,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     if "--version" in argv:  # before anything is imported: --version must stay light
         print(VERSION_LINE)
         return 0
+    _streams_to_utf8()  # before the first translated byte: redirected pipes must not crash on zh/fr/ru
     try:
         args = parse_args(argv)
     except SystemExit as requested:

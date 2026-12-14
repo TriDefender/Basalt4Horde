@@ -1,0 +1,380 @@
+"""Display text of the Horde pane and the Help pane, in the four built-in languages.
+
+Every row is ``(en, zh-Hans, fr, ru)`` under a stable semantic key. Placeholders are
+named and must appear, with the same names, in all four columns (the unit test
+compares the format fields of every column against the English one). The English
+column mirrors the baselines the TUI tests pin, including the eleven skip wordings
+of :data:`basalt_worker.tui.panes.horde.SKIPPED_REASONS`. Schema and protocol words
+(``megapixelsteps``, ``threads``, ``Horde``, ``Kudos``, control keys like ``q``)
+stay literal in every language.
+"""
+
+MESSAGES = {
+    # --- Horde pane: sections and controls --------------------------------------
+    "community.horde.title.refresh": ("Refresh", "刷新", "Actualiser", "Обновить"),
+    "community.horde.title.kudos": ("Kudos", "Kudos", "Kudos", "Kudos"),
+    "community.horde.title.account": ("Account", "账户", "Compte", "Аккаунт"),
+    "community.horde.title.workers": ("Your workers", "你的工作节点", "Vos nœuds", "Ваши воркеры"),
+    "community.horde.title.horde": ("Horde", "Horde", "Horde", "Horde"),
+    "community.horde.title.skipped": ("Skipped reasons", "跳过原因", "Motifs d'écart", "Причины пропуска"),
+    "community.horde.toggle.show": (
+        "Show account breakdown",
+        "显示账户明细",
+        "Afficher le détail du compte",
+        "Показать разбивку аккаунта",
+    ),
+    "community.horde.toggle.hide": (
+        "Hide account breakdown",
+        "隐藏账户明细",
+        "Masquer le détail du compte",
+        "Скрыть разбивку аккаунта",
+    ),
+    # --- Horde pane: standing messages -------------------------------------------
+    "community.horde.hint": (
+        "Unknown model: half kudos. Unvalidated backend: a third. See skipped reasons.",
+        "未知模型奖励减半，未验证后端仅得三分之一。见跳过原因。",
+        "Modèle inconnu : demi-récompense. Serveur non validé : un tiers. Voir « Motifs d'écart ».",
+        "Неизвестная модель: половина кудосов. Непроверенный бэкенд: треть. См. причины пропуска.",
+    ),
+    "community.horde.stale": (
+        "The horde did not answer the last poll; these are the last known values.",
+        "Horde 未回应上次轮询；以下为最后已知数值。",
+        "Horde n'a pas répondu au dernier sondage ; voici les dernières valeurs connues.",
+        "Horde не ответила на последний опрос; это последние известные значения.",
+    ),
+    "community.horde.empty.account": (
+        "No account yet: set a horde API key, or wait for the horde's first answer.",
+        "暂无账户：请设置 Horde API 密钥，或等待 Horde 的首次回应。",
+        "Pas encore de compte : définissez une clé API Horde, ou attendez la première réponse de la horde.",
+        "Аккаунта ещё нет: задайте ключ API Horde или дождитесь первого ответа Horde.",
+    ),
+    "community.horde.empty.workers": (
+        "No workers on this key yet.",
+        "此密钥下暂无工作节点。",
+        "Aucun nœud sur cette clé pour l'instant.",
+        "На этом ключе пока нет воркеров.",
+    ),
+    "community.horde.empty.skipped": (
+        "Nothing was skipped yet.",
+        "尚未跳过任何请求。",
+        "Rien n'a encore été écarté.",
+        "Пока ничего не пропущено.",
+    ),
+    "community.horde.header.workers": (
+        "name  online  model  threads",
+        "名称  在线  模型  线程",
+        "nom  en ligne  modèle  threads",
+        "имя  онлайн  модель  потоки",
+    ),
+    "community.horde.open": ("The horde is open.", "Horde 处于开放状态。", "La horde est ouverte.", "Horde открыт."),
+    "community.horde.modes.empty": ("no answer yet", "尚无回应", "pas encore de réponse", "ответа пока нет"),
+    "community.horde.age.never": ("never answered yet", "从未回应", "n'a jamais répondu", "пока не отвечал"),
+    "community.horde.age.seconds": (
+        "answered {count} s ago",
+        "{count} 秒前回应",
+        "répondu il y a {count} s",
+        "ответил {count} с назад",
+    ),
+    "community.horde.age.minutes": (
+        "answered {count} m ago",
+        "{count} 分钟前回应",
+        "répondu il y a {count} min",
+        "ответил {count} мин назад",
+    ),
+    "community.horde.age.hours": (
+        "answered {count} h ago",
+        "{count} 小时前回应",
+        "répondu il y a {count} h",
+        "ответил {count} ч назад",
+    ),
+    # --- Horde pane: kudos figures ------------------------------------------------
+    "community.horde.kudos.earned": (
+        "earned this session  {value}",
+        "本次会话收益  {value}",
+        "gagnés dans cette session  {value}",
+        "заработано за сессию  {value}",
+    ),
+    "community.horde.kudos.jobs": (
+        "jobs  {submitted} submitted · {faulted} faulted",
+        "任务  已提交 {submitted} · 已出错 {faulted}",
+        "tâches  {submitted} soumises · {faulted} en erreur",
+        "задания  отправлено {submitted} · с ошибкой {faulted}",
+    ),
+    "community.horde.kudos.per_job": (
+        "kudos per job  {value}",
+        "每任务 Kudos  {value}",
+        "kudos par tâche  {value}",
+        "кудосов за задание  {value}",
+    ),
+    "community.horde.kudos.per_hour": (
+        "kudos per hour  {value}",
+        "每小时 Kudos  {value}",
+        "kudos par heure  {value}",
+        "кудосов в час  {value}",
+    ),
+    "community.horde.kudos.last": (
+        "last reward  {value}",
+        "最近报酬  {value}",
+        "dernière récompense  {value}",
+        "последняя награда  {value}",
+    ),
+    # --- Horde pane: the owner account --------------------------------------------
+    "community.horde.account.username": (
+        "username  {value}",
+        "用户名  {value}",
+        "nom d'utilisateur  {value}",
+        "имя пользователя  {value}",
+    ),
+    "community.horde.account.kudos": ("kudos  {value}", "Kudos  {value}", "kudos  {value}", "кудосы  {value}"),
+    "community.horde.account.breakdown.dash": ("breakdown  —", "明细  —", "détail  —", "разбивка  —"),
+    "community.horde.account.usage.dash": ("usage  —", "用量  —", "utilisation  —", "использование  —"),
+    "community.horde.usage.megapixelsteps": (
+        "usage megapixelsteps  {count}",
+        "用量 megapixelsteps  {count}",
+        "utilisation megapixelsteps  {count}",
+        "использование megapixelsteps  {count}",
+    ),
+    "community.horde.usage.requests": (
+        "usage requests  {count}",
+        "用量 requests  {count}",
+        "utilisation requests  {count}",
+        "использование requests  {count}",
+    ),
+    "community.horde.contributions.megapixelsteps": (
+        "contributions megapixelsteps  {count}",
+        "贡献 megapixelsteps  {count}",
+        "contributions megapixelsteps  {count}",
+        "вклад megapixelsteps  {count}",
+    ),
+    "community.horde.contributions.fulfillments": (
+        "contributions fulfillments  {count}",
+        "贡献 fulfillments  {count}",
+        "contributions fulfillments  {count}",
+        "вклад fulfillments  {count}",
+    ),
+    "community.horde.pill.trusted": ("trusted", "受信任", "approuvé", "доверенный"),
+    "community.horde.pill.not_trusted": ("not trusted", "未受信任", "non approuvé", "не доверенный"),
+    "community.horde.pill.suspicious": (
+        "suspicious {count}",
+        "可疑 {count}",
+        "{count} suspects",
+        "{count} подозрительных",
+    ),
+    "community.horde.pill.not_suspicious": ("not suspicious", "无可疑", "aucun suspect", "нет подозрительных"),
+    "community.horde.pill.invited": ("invited {count}", "可邀请 {count}", "{count} invitations", "{count} приглашений"),
+    "community.horde.pill.not_invited": ("not invited", "无可邀请", "aucune invitation", "нет приглашений"),
+    # --- Horde pane: the workers table ---------------------------------------------
+    "community.horde.cell.online": ("online", "在线", "en ligne", "онлайн"),
+    "community.horde.cell.offline": ("offline", "离线", "hors ligne", "офлайн"),
+    "community.horde.flag.maintenance_mode": ("maintenance", "维护", "maintenance", "обслуживание"),
+    "community.horde.flag.paused": ("paused", "已暂停", "en pause", "на паузе"),
+    "community.horde.flag.flagged": ("flagged", "已标记", "signalé", "помечен"),
+    "community.horde.detail.uptime": (
+        "uptime  {value}",
+        "运行时长  {value}",
+        "disponibilité  {value}",
+        "время работы  {value}",
+    ),
+    "community.horde.detail.fulfilled": (
+        "fulfilled  {value}",
+        "已完成  {value}",
+        "terminées  {value}",
+        "выполнено  {value}",
+    ),
+    "community.horde.detail.uncompleted": (
+        "uncompleted  {value}",
+        "未完成  {value}",
+        "inachevées  {value}",
+        "не завершено  {value}",
+    ),
+    "community.horde.detail.nonconformant": (
+        "nonconformant  {value}",
+        "不合格  {value}",
+        "non conformes  {value}",
+        "несоответствий  {value}",
+    ),
+    "community.horde.detail.performance": (
+        "performance  {value}",
+        "性能  {value}",
+        "performance  {value}",
+        "производительность  {value}",
+    ),
+    "community.horde.detail.kudos_generated": (
+        "kudos generated  {value}",
+        "产生 Kudos  {value}",
+        "kudos générés  {value}",
+        "сгенерировано кудосов  {value}",
+    ),
+    "community.horde.detail.uptime_kudos": (
+        "uptime kudos  {value}",
+        "在线 Kudos  {value}",
+        "kudos de disponibilité  {value}",
+        "кудосы за время работы  {value}",
+    ),
+    "community.horde.detail.flags": ("flags  {flags}", "标记  {flags}", "marqueurs  {flags}", "флаги  {flags}"),
+    "community.horde.detail.flags.none": ("no flags", "无标记", "aucun marqueur", "нет флагов"),
+    "community.horde.detail.messages": (
+        "messages  {value}",
+        "消息  {value}",
+        "messages  {value}",
+        "сообщения  {value}",
+    ),
+    # --- Horde pane: the horde's own state ------------------------------------------
+    "community.horde.mode.maintenance": ("maintenance", "维护", "maintenance", "обслуживание"),
+    "community.horde.mode.invite_only": ("invite only", "仅限邀请", "sur invitation", "только по приглашению"),
+    "community.horde.mode.raid": ("raid", "raid", "raid", "рейд"),
+    "community.horde.skip.line": (
+        "{reason} ×{count} — {wording}",
+        "{reason} ×{count} — {wording}",
+        "{reason} ×{count} — {wording}",
+        "{reason} ×{count} — {wording}",
+    ),
+    # --- Horde pane: the skip wordings (docs/horde-swagger.json) ---------------------
+    "community.horde.skip.worker_id": (
+        "the request demands a specific worker",
+        "请求指定了特定工作节点",
+        "la demande exige un nœud spécifique",
+        "запрос требует конкретный воркер",
+    ),
+    "community.horde.skip.performance": (
+        "the request needs a faster worker",
+        "请求需要更快的工作节点",
+        "la demande a besoin d'un nœud plus rapide",
+        "запросу нужен более быстрый воркер",
+    ),
+    "community.horde.skip.nsfw": (
+        "the request demands NSFW this worker does not provide",
+        "请求要求本工作节点不提供的 NSFW 内容",
+        "la demande exige un contenu NSFW que ce nœud ne fournit pas",
+        "запрос требует NSFW, который этот воркер не предоставляет",
+    ),
+    "community.horde.skip.blacklist": (
+        "the request contains a word this worker refuses",
+        "请求包含本工作节点拒绝的词语",
+        "la demande contient un mot que ce nœud refuse",
+        "запрос содержит слово, которое этот воркер отклоняет",
+    ),
+    "community.horde.skip.untrusted": (
+        "the request demands a trusted worker",
+        "请求要求受信任的工作节点",
+        "la demande exige un nœud approuvé",
+        "запрос требует доверенный воркер",
+    ),
+    "community.horde.skip.models": (
+        "nobody is asking for the advertised model",
+        "没有人请求所登记的模型",
+        "personne ne demande le modèle annoncé",
+        "никто не запрашивает заявленную модель",
+    ),
+    "community.horde.skip.bridge_version": (
+        "requests require a validated backend",
+        "请求要求已验证的后端",
+        "les demandes exigent un backend validé",
+        "запросы требуют проверенный бэкенд",
+    ),
+    "community.horde.skip.kudos": (
+        "the requester ran out of kudos",
+        "请求者的 Kudos 已用尽",
+        "le demandeur n'a plus de kudos",
+        "у запрашивающего закончились кудосы",
+    ),
+    "community.horde.skip.max_context_length": (
+        "raise the card limits",
+        "提高模型卡上限",
+        "augmentez les limites de la fiche",
+        "увеличьте лимиты карточки",
+    ),
+    "community.horde.skip.max_length": (
+        "raise the card limits",
+        "提高模型卡上限",
+        "augmentez les limites de la fiche",
+        "увеличьте лимиты карточки",
+    ),
+    "community.horde.skip.matching_softprompt": (
+        "the request demands a soft-prompt this worker lacks",
+        "请求要求本工作节点缺少的软提示词",
+        "la demande exige un soft-prompt que ce nœud n'a pas",
+        "запрос требует софт-промпт, которого у этого воркера нет",
+    ),
+    "community.horde.skip.unknown": (
+        "reported by the horde",
+        "由 Horde 报告",
+        "signalé par la horde",
+        "сообщено Horde",
+    ),
+    # --- Help pane --------------------------------------------------------------------
+    "community.help.jump.dashboard": ("Dashboard", "仪表盘", "Tableau de bord", "Обзор"),
+    "community.help.jump.jobs": ("Jobs", "任务", "Tâches", "Задания"),
+    "community.help.jump.models": ("Models", "模型", "Modèles", "Модели"),
+    "community.help.jump.engine": ("Engine", "引擎", "Moteur", "Движок"),
+    "community.help.jump.settings": ("Settings", "设置", "Paramètres", "Настройки"),
+    "community.help.jump.logs": ("Logs", "日志", "Journaux", "Журналы"),
+    "community.help.links.dashboard": (
+        "Dashboard links  Horde and worker",
+        "仪表盘链接  Horde 与工作节点",
+        "Liens du tableau de bord  Horde et nœud",
+        "Ссылки обзора  Horde и воркер",
+    ),
+    "community.help.links.engine": (
+        "Engine link  Config files",
+        "引擎链接  配置文件",
+        "Lien du moteur  Fichiers de configuration",
+        "Ссылка движка  Файлы конфигурации",
+    ),
+    "community.help.row.start": (
+        "s  start/stop the worker",
+        "s  启动/停止工作节点",
+        "s  démarrer/arrêter le nœud",
+        "s  запустить/остановить воркер",
+    ),
+    "community.help.row.refresh": ("r  refresh", "r  刷新", "r  actualiser", "r  обновить"),
+    "community.help.row.help": ("?  help", "?  帮助", "?  aide", "?  справка"),
+    "community.help.row.quit": (
+        "q  quit (asks first)",
+        "q  退出（先确认）",
+        "q  quitter (demande d'abord)",
+        "q  выход (сначала спрашивает)",
+    ),
+    "community.help.row.quit_force": (
+        "ctrl+c / ctrl+q  quit",
+        "ctrl+c / ctrl+q  退出",
+        "ctrl+c / ctrl+q  quitter",
+        "ctrl+c / ctrl+q  выход",
+    ),
+    "community.help.row.focus": (
+        "tab / shift+tab  move the focus",
+        "tab / shift+tab  移动焦点",
+        "tab / shift+tab  déplacer le focus",
+        "tab / shift+tab  переместить фокус",
+    ),
+    "community.help.row.activate": (
+        "enter / space  activate",
+        "enter / space  激活",
+        "enter / space  activer",
+        "enter / space  активировать",
+    ),
+    "community.help.task.dashboard": (
+        "Check why jobs are not starting",
+        "检查任务为何未开始",
+        "Voir pourquoi les tâches ne démarrent pas",
+        "Проверить, почему задания не запускаются",
+    ),
+    "community.help.task.worker": (
+        "Pause or resume this worker",
+        "暂停或恢复此工作节点",
+        "Mettre en pause ou reprendre ce nœud",
+        "Приостановить или возобновить этого воркера",
+    ),
+    "community.help.task.model_card": (
+        "Change capabilities advertised to Horde",
+        "更改向 Horde 登记的能力",
+        "Modifier les capacités annoncées à la Horde",
+        "Изменить возможности, заявленные для Horde",
+    ),
+    "community.help.identity": (
+        "BasaltWorker v{version} · bridge agent {agent}",
+        "BasaltWorker v{version} · 桥接代理 {agent}",
+        "BasaltWorker v{version} · agent de pont {agent}",
+        "BasaltWorker v{version} · агент моста {agent}",
+    ),
+}

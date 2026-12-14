@@ -14,6 +14,7 @@ from textual.widgets import Input, Static
 
 from basalt_worker.console import terminal_safe
 from basalt_worker.core.model_card import EngineFacts
+from basalt_worker.i18n import state_label, tr
 from basalt_worker.tui.levels import engine_pill_level
 from basalt_worker.tui.messages import EngineAction
 from basalt_worker.tui.panes import Pane
@@ -30,6 +31,8 @@ class EnginePane(Pane):
     TITLE: ClassVar[str] = "Engine"
     DEFAULT_CSS = """
     #engine-scroll { height: 1fr; }
+    #engine-state { width: auto; margin-right: 1; }
+    #engine-mode { width: 1fr; }
     .engine-line { height: auto; text-overflow: ellipsis; }
     .engine-controls { height: auto; }
     .engine-controls HotZone { width: auto; margin-right: 1; }
@@ -37,11 +40,10 @@ class EnginePane(Pane):
     """
 
     def compose(self) -> ComposeResult:
-        # The engine's facts are its text, shown as it is: markup off on every line.
-        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title", markup=False)
         with VerticalScroll(id="engine-scroll"):
-            with Horizontal():
-                yield Pill("unknown", "muted", id="engine-state")
+            with Horizontal(classes="row"):
+                yield Pill(state_label("unknown"), "muted", id="engine-state")
                 yield Static("", id="engine-mode", classes="muted", markup=False)
             for key in (
                 "next-config",
@@ -56,55 +58,61 @@ class EnginePane(Pane):
             ):
                 yield Static("", id=f"engine-{key}", classes="engine-line", markup=False)
             with Horizontal(classes="engine-controls"):
-                for action, label in (
-                    ("launch", "Launch"),
-                    ("stop-engine", "Stop"),
-                    ("apply-restart", "Restart engine…"),
+                for action, key in (
+                    ("launch", "engine.action.launch"),
+                    ("stop-engine", "engine.action.stop"),
+                    ("apply-restart", "engine.action.restart"),
                 ):
                     target = {"stop-engine": "stop", "apply-restart": "restart"}.get(action, action)
-                    yield HotZone(label, id=action, message=lambda target=target: EngineAction(target))
+                    yield HotZone(tr(key), id=action, message=lambda target=target: EngineAction(target))
             with Horizontal(classes="engine-controls"):
                 for action in ("load-engine", "unload-engine", "sleep-engine", "wake-engine"):
                     target = action.removesuffix("-engine")
-                    yield HotZone(target.title(), id=action, message=lambda target=target: EngineAction(target))
-            yield Input(placeholder="model alias", id="model-choice")
-            yield HotZone("Switch model", id="switch-model", message=self._switch)
+                    yield HotZone(
+                        tr(f"engine.action.{target}"), id=action, message=lambda target=target: EngineAction(target)
+                    )
+            yield Input(placeholder=tr("engine.placeholder.model_alias"), id="model-choice")
+            yield HotZone(tr("engine.action.switch_model"), id="switch-model", message=self._switch)
 
     def render_state(self, state: UiState) -> None:
         """Display only facts observed from the engine and configured settings."""
         facts = state.engine
-        self.query_one("#engine-state", Pill).set(state.engine_state, engine_pill_level(state.engine_state))
-        self._set("#engine-mode", "Managed" if state.engine_managed else "Attached")
+        self.query_one("#engine-state", Pill).set(
+            state_label(state.engine_state), engine_pill_level(state.engine_state)
+        )
+        self._set("#engine-mode", tr("engine.mode.managed") if state.engine_managed else tr("engine.mode.attached"))
         next_config = self.query_one("#engine-next-config", Static)
         next_config.display = state.engine_managed
         active = state.settings.engine.active_config if state.settings else None
-        next_config.update(f"Next launch config: {active or 'None selected'}")
-        health = "reachable" if facts.reachable else "down"
+        next_config.update(terminal_safe(tr("engine.next_config", config=active or tr("engine.none_selected"))))
+        health = tr("engine.health.reachable") if facts.reachable else tr("engine.health.down")
         if state.engine_state in ("down", "error"):
-            health = "down"
+            health = tr("engine.health.down")
             if facts.model_ids or facts.reachable:
-                health += " (last facts may be stale)"
+                health += tr("engine.health.stale_suffix")
         if state.engine_state not in ("down", "error") and (facts.loading or state.engine_state == "loading"):
-            suffix = f" ({facts.load_percent:g}%)" if facts.load_percent is not None else ""
-            health = f"loading{suffix}"
-        self._set("#engine-health", f"Health: {health}")
-        self._set("#engine-version", f"Version: {facts.version or '—'}")
-        self._set("#engine-models", "Models: " + (", ".join(facts.model_ids) or facts.model_id or "—"))
+            if facts.load_percent is not None:
+                health = tr("engine.health.loading_pct", percent=f"{facts.load_percent:g}")
+            else:
+                health = tr("engine.health.loading")
+        self._set("#engine-health", tr("engine.health", health=health))
+        self._set("#engine-version", tr("engine.version", version=facts.version or "—"))
+        self._set("#engine-models", tr("engine.models", models=", ".join(facts.model_ids) or facts.model_id or "—"))
         self._set(
             "#engine-model-status",
-            f"Selected model: {facts.model_id or '—'} | Status: {self._safe_record(facts.model_status)}",
+            tr("engine.model_status", model=facts.model_id or "—", status=self._safe_record(facts.model_status)),
         )
         self._set(
             "#engine-slots",
             self._slot_summary(facts.slots, facts.concurrency),
         )
         progress = f"{facts.load_percent:g}%" if facts.load_percent is not None else "—"
-        self._set("#engine-progress", f"Load progress: {progress}" if facts.loading else "Load progress: —")
-        self._set("#engine-log", "Recent engine log: " + (" | ".join(state.engine_log_tail) or "—"))
-        command = "unavailable in attached mode"
+        self._set("#engine-progress", tr("engine.load_progress", progress=progress if facts.loading else "—"))
+        self._set("#engine-log", tr("engine.recent_log", log=" | ".join(state.engine_log_tail) or "—"))
+        command = tr("engine.command.unavailable")
         if state.engine_managed:
-            command = self._launch_command(facts.launch_argv) or "not recorded"
-        self._set("#engine-restart-command", f"Restart command: {command}")
+            command = self._launch_command(facts.launch_argv) or tr("engine.command.not_recorded")
+        self._set("#engine-restart-command", tr("engine.restart_command", command=command))
         for action in (
             "launch",
             "stop-engine",
@@ -190,8 +198,8 @@ class EnginePane(Pane):
     def _slot_summary(cls, slots: tuple[Mapping[str, object], ...], serving: int | None) -> str:
         """Render observed slot records, with the aggregate only as the empty-record fallback."""
         if not slots:
-            return f"Slots (serving reported by engine)\n  Serving: {serving if serving is not None else '—'}"
-        rows = ["Slots (observed engine records)"]
+            return tr("engine.slots.reported", serving="—" if serving is None else serving)
+        rows = [tr("engine.slots.observed")]
         rows.extend(f"  {index}: {cls._safe_record(slot)}" for index, slot in enumerate(slots, start=1))
         return "\n".join(rows)
 

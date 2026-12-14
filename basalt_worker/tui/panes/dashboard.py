@@ -26,7 +26,8 @@ from textual.markup import escape
 from textual.widgets import Static
 
 from basalt_worker.console import terminal_safe
-from basalt_worker.tui.job_table import JOB_HEADER, LiteralRow, job_cells
+from basalt_worker.i18n import state_label, tr
+from basalt_worker.tui.job_table import LiteralRow, job_cells, job_header, job_state_label
 from basalt_worker.tui.messages import AlertDismiss, JobSelect, PaneOpen, WorkerStart, WorkerStop
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -50,11 +51,11 @@ _ID_SAFE = re.compile(r"[^A-Za-z0-9_-]")
 #: 80×24 leaves the pane about 56 columns (sidebar is 24); 200×60 leaves about 176.
 _NARROW_BELOW = 120
 
-#: Horde modes that stop this worker getting jobs, as ``HordeModes`` names them.
+#: Horde modes that stop this worker getting jobs: the flag name and its word's key.
 _BLOCKING_MODES: tuple[tuple[str, str], ...] = (
-    ("maintenance_mode", "horde maintenance"),
-    ("invite_only_mode", "invite only"),
-    ("raid_mode", "raid"),
+    ("maintenance_mode", "activity.horde.mode.maintenance"),
+    ("invite_only_mode", "activity.horde.mode.invite_only"),
+    ("raid_mode", "activity.horde.mode.raid"),
 )
 
 
@@ -86,17 +87,17 @@ def _uptime_text(session: dict[str, object]) -> str:
         return _MISSING
     seconds = max(0, int(value))
     if seconds < 60:
-        return "just started"
+        return tr("activity.uptime.just_started")
     hours, minutes = divmod(seconds // 60, 60)
     if hours:
-        return f"uptime {hours}h {minutes:02d}m"
-    return f"uptime {minutes}m"
+        return tr("activity.uptime.hours", hours=hours, minutes=f"{minutes:02d}")
+    return tr("activity.uptime.minutes", minutes=minutes)
 
 
 def _duration_cell(row: JobRow) -> str:
     """A job's duration cell: seconds once finished, ``running`` while it runs."""
     if row.state == "running":
-        return "running"
+        return job_state_label(row.state)
     return _MISSING if row.duration_s is None else f"{row.duration_s:.1f}s"
 
 
@@ -176,47 +177,67 @@ class DashboardPane(Pane):
     # --- composition ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title")
         with VerticalScroll(classes="grow", id="dash-scroll"):
             # Not a ``.row``: the theme's ``.row`` rule lives in the app stylesheet and would
             # beat this pane's grid (app CSS outranks DEFAULT_CSS). Horizontal is already a row.
             with Horizontal(id="cards"):
                 yield StatusCard(
-                    "Worker", "", "", classes="stat-card", id="card-worker", message=lambda: PaneOpen("worker")
+                    tr("activity.card.worker"),
+                    "",
+                    "",
+                    classes="stat-card",
+                    id="card-worker",
+                    message=lambda: PaneOpen("worker"),
                 )
                 yield StatusCard(
-                    "Engine", "", "", classes="stat-card", id="card-engine", message=lambda: PaneOpen("engine")
+                    tr("activity.card.engine"),
+                    "",
+                    "",
+                    classes="stat-card",
+                    id="card-engine",
+                    message=lambda: PaneOpen("engine"),
                 )
                 yield StatusCard(
-                    "Kudos", "", "", classes="stat-card", id="card-kudos", message=lambda: PaneOpen("horde")
+                    tr("activity.card.kudos"),
+                    "",
+                    "",
+                    classes="stat-card",
+                    id="card-kudos",
+                    message=lambda: PaneOpen("horde"),
                 )
                 yield StatusCard(
-                    "Horde", "", "", classes="stat-card", id="card-horde", message=lambda: PaneOpen("horde")
+                    tr("activity.card.horde"),
+                    "",
+                    "",
+                    classes="stat-card",
+                    id="card-horde",
+                    message=lambda: PaneOpen("horde"),
                 )
             with Horizontal(classes="row", id="actions"):
-                yield HotZone("Start", id="start-stop")
+                yield HotZone(tr("activity.action.start"), id="start-stop")
                 yield StatusCard(
-                    "Not set up",
-                    "No horde API key yet",
-                    "Set the key → Settings",
+                    tr("activity.firstrun.title"),
+                    tr("activity.firstrun.value"),
+                    tr("activity.firstrun.hint"),
                     id="first-run",
                     message=self._next_step_message,
                 )
                 yield Static(_MISSING, classes="muted", id="uptime")
                 yield Static("", classes="muted", id="worker-reason")
-            yield Static("Recent jobs", classes="section-title", id="jobs-title")
+            yield Static(tr("activity.section.recent_jobs"), classes="section-title", id="jobs-title")
             header = Static(
-                JOB_HEADER,
+                job_header(),
                 classes="muted",
                 id="jobs-header",
             )
             header.display = False
             yield header
-            yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
+            yield Static(tr("activity.empty.jobs"), classes="muted", id="jobs-empty")
             with Vertical(id="jobs-list"):
                 pass
-            yield Static("Alerts", classes="section-title", id="alerts-title")
-            yield Static("No alerts.", classes="muted", id="alerts-empty")
+            yield Static(tr("activity.section.alerts"), classes="section-title", id="alerts-title")
+            yield Static(tr("activity.empty.alerts"), classes="muted", id="alerts-empty")
             with Vertical(id="alerts-list"):
                 pass
 
@@ -266,27 +287,29 @@ class DashboardPane(Pane):
         if state.settings is not None:
             name = state.settings.worker.name or _MISSING
         model = state.card.engine_model_id if state.card is not None else None
-        return "Worker", state.worker_state, f"{name} · {model or _MISSING}"
+        return tr("activity.card.worker"), state_label(state.worker_state), f"{name} · {model or _MISSING}"
 
     def _engine_card(self, state: UiState) -> tuple[str, str, str]:
         """The engine card: the state (while loading, with the percent) and mode, model, context."""
-        value = state.engine_state
+        value = state_label(state.engine_state)
         if state.engine_state == "loading" and state.engine.load_percent is not None:
-            value = f"loading {state.engine.load_percent:g}%"
-        mode = "managed" if state.engine_managed else "attached"
+            value = tr("activity.engine.loading", percent=f"{state.engine.load_percent:g}")
+        mode = tr("activity.engine.managed" if state.engine_managed else "activity.engine.attached")
         model = state.card.engine_model_id if state.card is not None else state.engine.model_id
-        return "Engine", value, f"{mode} · {model or _MISSING} · {_number(state.engine.n_ctx)}"
+        return tr("activity.card.engine"), value, f"{mode} · {model or _MISSING} · {_number(state.engine.n_ctx)}"
 
     def _kudos_card(self, state: UiState) -> tuple[str, str, str]:
         """The kudos card: the session total and its per-hour rate with the job counters."""
         session = state.session
         value = _number(session.get("kudos_total"))
-        hint = (
-            f"{_number(session.get('kudos_per_job'))} kudos/job · {_number(session.get('kudos_per_hour'))} kudos/hr"
-            f" · {_number(session.get('jobs_submitted'))} jobs"
-            f" · {_number(session.get('jobs_faulted'))} faults"
+        hint = tr(
+            "activity.kudos.hint",
+            per_job=_number(session.get("kudos_per_job")),
+            per_hour=_number(session.get("kudos_per_hour")),
+            jobs=_number(session.get("jobs_submitted")),
+            faults=_number(session.get("jobs_faulted")),
         )
-        return "Kudos", value, hint
+        return tr("activity.card.kudos"), value, hint
 
     def _horde_card(self, state: UiState) -> tuple[str, str, str]:
         """This worker's standing on the horde, not the horde's own load.
@@ -296,31 +319,40 @@ class DashboardPane(Pane):
         otherwise this worker's performance class and whether it is online.
         """
         record = state.worker_record if isinstance(state.worker_record, dict) else None
-        value = "not listed" if record is None else f"{_number(record.get('kudos_rewards'))} kudos"
-        return "Horde", value, self._horde_hint(state, record)
+        value = (
+            tr("activity.horde.not_listed")
+            if record is None
+            else tr("activity.horde.kudos", kudos=_number(record.get("kudos_rewards")))
+        )
+        return tr("activity.card.horde"), value, self._horde_hint(state, record)
 
     def _horde_hint(self, state: UiState, record: dict[str, object] | None) -> str:
         """Why this worker may not be getting jobs, or its standing when the horde is open."""
         if state.horde_stale:
-            return "the last poll failed"
+            return tr("activity.horde.poll_failed")
         modes = state.modes if isinstance(state.modes, dict) else None
         if record is None and modes is None:
-            return "no answer yet"
+            return tr("activity.horde.no_answer")
         flags = modes or {}
-        blocking = [word for key, word in _BLOCKING_MODES if flags.get(key) is True]
+        blocking = [tr(word) for key, word in _BLOCKING_MODES if flags.get(key) is True]
         if blocking:
             return " · ".join(blocking)
         if record is None:
-            return "not on the horde yet"
+            return tr("activity.horde.not_registered")
         performance = record.get("performance")
         online = record.get("online")
-        online_word = "online" if online is True else "offline" if online is False else None
+        if online is True:
+            online_word: str | None = tr("activity.horde.online")
+        elif online is False:
+            online_word = tr("activity.horde.offline")
+        else:
+            online_word = None
         standing = [
             part
             for part in (performance if isinstance(performance, str) and performance else None, online_word)
             if part
         ]
-        return " · ".join(standing) if standing else "listed"
+        return " · ".join(standing) if standing else tr("activity.horde.listed")
 
     def _render_actions(self, state: UiState) -> None:
         """The start/stop gesture, the first-run card in its place, uptime and the worker reason."""
@@ -335,22 +367,24 @@ class DashboardPane(Pane):
         start_stop.display = not needs_next_step
         start_stop.disabled = read_only
         if read_only:
-            next_step.title = "Read-only"
-            next_step.value = "Owned by another instance"
-            next_step.hint = "Inspect the Engine →"
+            next_step.title = tr("activity.next.readonly_title")
+            next_step.value = tr("activity.next.readonly_value")
+            next_step.hint = tr("activity.next.readonly_hint")
         elif unconfigured:
-            next_step.title = "Missing Horde key"
-            next_step.value = "Add a key to register"
-            next_step.hint = "Open Settings →"
+            next_step.title = tr("activity.next.key_title")
+            next_step.value = tr("activity.next.key_value")
+            next_step.hint = tr("activity.next.key_hint")
         elif engine_down:
-            next_step.title = "Engine is down"
-            next_step.value = "Worker cannot serve"
-            next_step.hint = "Check the Engine →"
+            next_step.title = tr("activity.next.engine_title")
+            next_step.value = tr("activity.next.engine_value")
+            next_step.hint = tr("activity.next.engine_hint")
         if needs_next_step:
             self.query_one("#uptime", Static).display = False
         else:
             self.query_one("#uptime", Static).display = True
-            start_stop.update("Stop" if state.worker_state in _STOP_STATES else "Start")
+            start_stop.update(
+                tr("activity.action.stop") if state.worker_state in _STOP_STATES else tr("activity.action.start")
+            )
             self.query_one("#uptime", Static).update(_uptime_text(state.session))
         reason = self.query_one("#worker-reason", Static)
         text = state.worker_error if state.worker_state in ("error", "blocked", "unconfigured") else ""
@@ -423,7 +457,7 @@ class DashboardPane(Pane):
         in them.
         """
         values = (
-            row.state,
+            job_state_label(row.state),
             row.kind or _MISSING,
             row.model or _MISSING,
             _duration_cell(row),
@@ -455,13 +489,15 @@ class DashboardPane(Pane):
                 suffix += 1
             seen_ids.add(pill_id)
             # Pill.__init__ takes no classes (the widget is frozen); the class is what sizes the badge.
-            pill = Pill(alert.level, _pill_level(alert.level), id=pill_id)
+            level = _pill_level(alert.level)
+            label = tr(f"activity.alert.{alert.level}") if level != "neutral" else alert.level
+            pill = Pill(label, level, id=pill_id)
             pill.add_class("alert-pill")
             mounted.append(pill)
             mounted.append(Static(f"[b]{escape(alert.title)}[/]\n{escape(alert.body)}", id=text_id))
             mounted.append(
                 HotZone(
-                    "Dismiss",
+                    tr("activity.action.dismiss"),
                     id=dismiss_id,
                     classes="alert-dismiss gap",
                     message=lambda key=alert.key: AlertDismiss(key),

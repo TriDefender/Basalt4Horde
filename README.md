@@ -38,6 +38,14 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
+The terminal interface and command-line help follow your Windows display language
+or Linux session language at startup. Simplified Chinese, English, French and
+Russian are included offline. Unsupported or unavailable languages fall back to
+English. Restart after changing the system language. For a single-process
+preview, set `BASALT_WORKER_UI_LANGUAGE` to `zh`, `en`, `fr` or `ru`; unset it
+to restore automatic detection. This does not change prompts, log records,
+configuration values or messages sent to Horde.
+
 The worker starts on its own once Basalt can serve and Horde answers. Stopping
 it in the UI is what keeps it stopped.
 

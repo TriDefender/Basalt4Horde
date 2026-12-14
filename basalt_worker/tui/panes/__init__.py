@@ -13,6 +13,7 @@ from typing import ClassVar
 
 from textual.containers import Vertical
 
+from basalt_worker.i18n import tr
 from basalt_worker.tui.store import UiState
 
 __all__ = ["PANES", "Pane", "pane_class"]
@@ -32,9 +33,10 @@ class Pane(Vertical):
     _loading_notice_shown: bool = False
 
     def notify_engine_loading(self, state: UiState) -> None:
+        # The prefix judgment reads the runtime's raw error text, never the display copy.
         pending = state.worker_state == "stopped" and state.worker_error.startswith("Engine is loading,")
         if pending and not self._loading_notice_shown:
-            self.notify(state.worker_error, title="Starting worker", timeout=7)
+            self.notify(state.worker_error, title=tr("shell.notify.starting_worker"), timeout=7)
         self._loading_notice_shown = pending
 
     def render_state(self, state: UiState) -> None:

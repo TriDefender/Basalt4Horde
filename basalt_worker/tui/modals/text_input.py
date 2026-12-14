@@ -13,6 +13,9 @@ from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
+from basalt_worker.i18n import tr
+from basalt_worker.tui.widgets.hot_zone import localized_bindings
+
 __all__ = ["TextInput"]
 
 _DIALOG_CSS = """
@@ -47,6 +50,8 @@ class TextInput(ModalScreen[str | None]):
 
     AUTO_FOCUS = "#value"
     BINDINGS = [("escape", "cancel", "Cancel")]
+    #: English binding descriptions → translation keys, resolved when the dialog is built.
+    BINDING_TEXT_KEYS = {"Cancel": "shell.key.cancel"}
     CSS = _DIALOG_CSS
 
     def __init__(
@@ -59,6 +64,7 @@ class TextInput(ModalScreen[str | None]):
         secret: bool = False,
     ) -> None:
         super().__init__()
+        self._bindings = localized_bindings(self._bindings, self.BINDING_TEXT_KEYS)
         self.title_text = title
         self.label_text = label
         self.initial_value = value
@@ -71,8 +77,8 @@ class TextInput(ModalScreen[str | None]):
             yield Static(escape(self.label_text), id="label")
             yield Input(self.initial_value, placeholder=self.placeholder_text, password=self.secret, id="value")
             with Horizontal(classes="row"):
-                yield Button(escape("Cancel"), id="cancel")
-                yield Button(escape("OK"), id="ok")
+                yield Button(escape(tr("shell.key.cancel")), id="cancel")
+                yield Button(escape(tr("shell.modal.ok")), id="ok")
 
     def _submit(self) -> None:
         """Dismiss with the current field value (possibly empty)."""

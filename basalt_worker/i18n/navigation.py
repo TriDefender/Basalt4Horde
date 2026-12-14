@@ -1,0 +1,28 @@
+"""Pane titles. Keys are stable pane IDs, not display text."""
+
+MESSAGES = {
+    "nav.dashboard": ("Dashboard", "仪表盘", "Tableau de bord", "Обзор"),
+    "nav.engine": ("Engine", "引擎", "Moteur", "Движок"),
+    "nav.engine_config": ("Engine config", "引擎配置", "Réglages du moteur", "Настройки движка"),
+    "nav.help": ("Help", "帮助", "Aide", "Справка"),
+    "nav.horde": ("Horde", "Horde", "Horde", "Horde"),
+    "nav.jobs": ("Jobs", "任务", "Tâches", "Задания"),
+    "nav.logs": ("Log", "日志", "Journal", "Журнал"),
+    "nav.model_card": ("Model card", "模型卡", "Fiche du modèle", "Карточка модели"),
+    "nav.settings": ("Settings", "设置", "Paramètres", "Настройки"),
+    "nav.worker": ("Worker", "工作节点", "Nœud", "Воркер"),
+    "state.unconfigured": ("unconfigured", "未配置", "non configuré", "не настроен"),
+    "state.stopped": ("stopped", "已停止", "arrêté", "остановлен"),
+    "state.starting": ("starting", "启动中", "démarrage", "запуск"),
+    "state.online": ("online", "在线", "en ligne", "в сети"),
+    "state.draining": ("draining", "收尾中", "fin des tâches", "завершение"),
+    "state.maintenance": ("maintenance", "维护中", "maintenance", "обслуживание"),
+    "state.blocked": ("blocked", "已阻止", "bloqué", "заблокирован"),
+    "state.error": ("error", "错误", "erreur", "ошибка"),
+    "state.unknown": ("unknown", "未知", "inconnu", "неизвестно"),
+    "state.down": ("down", "离线", "hors ligne", "недоступен"),
+    "state.loading": ("loading", "加载中", "chargement", "загрузка"),
+    "state.ready": ("ready", "就绪", "prêt", "готов"),
+    "state.asleep": ("asleep", "休眠中", "en veille", "спящий режим"),
+    "state.idle": ("idle", "空闲", "inactif", "простаивает"),
+}

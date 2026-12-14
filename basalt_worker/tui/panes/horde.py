@@ -10,6 +10,11 @@ Field names follow ``docs/horde-swagger.json`` (``UserDetails``, ``WorkerDetails
 ``NoValidRequestFound`` plus its Kobold extension) — the schema name, never an alias.
 Acting is one message — :class:`~basalt_worker.tui.messages.Refresh` for the ``horde``
 section; a worker row's click is local selection state and posts nothing.
+
+Display text is looked up through :func:`basalt_worker.i18n.tr` at compose and render
+time (never at import), keyed ``community.horde.*`` in ``basalt_worker/i18n/community.py``;
+the pane title comes from the ``nav.*`` table. Schema words, user data and the skip
+reasons' names stay literal.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Static
 
 from basalt_worker.console import terminal_safe
+from basalt_worker.i18n import tr
 from basalt_worker.tui.job_table import LiteralRow
 from basalt_worker.tui.messages import Refresh
 from basalt_worker.tui.panes import Pane
@@ -35,29 +41,13 @@ __all__ = ["HordePane", "SKIPPED_REASONS"]
 #: Every value the state does not have is shown as this dash, never as None.
 _MISSING = "—"
 
-#: The pane's hint under the kudos figures: the owner's two facts, short enough for 80 columns.
+#: The pane's hint under the kudos figures: the owner's two facts, short enough for 80
+#: columns. English baseline; the ``community.horde.hint`` entry mirrors it.
 KUDOS_HINT = "Unknown model: half kudos. Unvalidated backend: a third. See skipped reasons."
 
-#: The line shown while the horde's last poll failed.
+#: The line shown while the horde's last poll failed. English baseline; mirrored by
+#: the ``community.horde.stale`` entry.
 STALE_TEXT = "The horde did not answer the last poll; these are the last known values."
-
-#: Shown instead of the account block while no account has arrived.
-ACCOUNT_EMPTY = "No account yet: set a horde API key, or wait for the horde's first answer."
-
-#: Shown instead of the workers table while the key has no workers.
-WORKERS_EMPTY = "No workers on this key yet."
-
-#: The workers table's header, over the short cells every row shows.
-WORKERS_HEADER = "name  online  model  threads"
-
-#: Shown while the modes are known and neither special mode is on.
-MODES_OPEN = "The horde is open."
-
-#: Shown while no modes answer has arrived.
-MODES_EMPTY = "no answer yet"
-
-#: Shown instead of the skipped lines while nothing was skipped.
-SKIPPED_EMPTY = "Nothing was skipped yet."
 
 #: Bars rendered by the kudos sparkline.
 _SPARK_WIDTH = 30
@@ -65,7 +55,9 @@ _SPARK_WIDTH = 30
 #: Explanations for the skip counters of a text pop. Keys are exactly the reasons
 #: ``NoValidRequestFound`` and ``NoValidRequestFoundKobold`` name in ``docs/horde-swagger.json``
 #: (the same eleven are listed in ``docs/horde-protocol.md`` §3). A reason outside this
-#: table is still shown, explained as "reported by the horde".
+#: table is still shown, explained as "reported by the horde". The wordings shown are
+#: the translated ``community.horde.skip.*`` entries, whose English column mirrors
+#: these baselines.
 SKIPPED_REASONS: dict[str, str] = {
     # NoValidRequestFound
     "worker_id": "the request demands a specific worker",
@@ -82,9 +74,6 @@ SKIPPED_REASONS: dict[str, str] = {
     "matching_softprompt": "the request demands a soft-prompt this worker lacks",
 }
 
-#: The explanation for a reason outside :data:`SKIPPED_REASONS`.
-_UNKNOWN_SKIP = "reported by the horde"
-
 #: HordeModes switches that stop this worker getting jobs, as the schema names them.
 _BLOCKING_MODES: tuple[tuple[str, str], ...] = (
     ("maintenance_mode", "#mode-maintenance"),
@@ -92,12 +81,9 @@ _BLOCKING_MODES: tuple[tuple[str, str], ...] = (
     ("raid_mode", "#mode-raid"),
 )
 
-#: The worker-record booleans reported as flags, in display order.
-_FLAG_KEYS: tuple[tuple[str, str], ...] = (
-    ("maintenance", "maintenance_mode"),
-    ("paused", "paused"),
-    ("flagged", "flagged"),
-)
+#: The worker-record booleans reported as flags, in display order (schema field names;
+#: the flag words shown are the translated ``community.horde.flag.*`` entries).
+_FLAG_KEYS: tuple[str, ...] = ("maintenance_mode", "paused", "flagged")
 
 #: Characters allowed in a Textual DOM id (see ``textual.dom.check_identifiers``).
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_-]")
@@ -172,13 +158,13 @@ def _age_text(state: UiState) -> str:
     """
     stamp = state.horde_last_ok_ts
     if stamp is None:
-        return "never answered yet"
+        return tr("community.horde.age.never")
     age = max(0.0, time.monotonic() - stamp)
     if age < 90:
-        return f"answered {round(age)} s ago"
+        return tr("community.horde.age.seconds", count=round(age))
     if age < 3600:
-        return f"answered {round(age / 60)} m ago"
-    return f"answered {round(age / 3600)} h ago"
+        return tr("community.horde.age.minutes", count=round(age / 60))
+    return tr("community.horde.age.hours", count=round(age / 3600))
 
 
 def _whole(value: object) -> int | None:
@@ -195,6 +181,17 @@ def _news_text(entry: dict[str, Any]) -> str:
     lines = content.strip().splitlines() if isinstance(content, str) else []
     first_line = terminal_safe(lines[0].strip()) if lines else _MISSING
     return f"{title}\n{first_line}"
+
+
+def _skip_wording(reason: object) -> str:
+    """The explanation shown for one skip counter, in the session's language.
+
+    A reason the schema table knows takes its translated wording; a reason outside
+    the table is explained as reported by the horde.
+    """
+    if str(reason) in SKIPPED_REASONS:
+        return tr(f"community.horde.skip.{reason}")
+    return tr("community.horde.skip.unknown")
 
 
 class HordePane(Pane):
@@ -260,37 +257,35 @@ class HordePane(Pane):
     # --- composition ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        # Every line here is data, not decoration: markup is off so the horde's text
-        # (an account name, a news line, a worker figure) shows exactly as it is.
-        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title", markup=False)
         with Horizontal(classes="row", id="controls"):
-            yield HotZone("Refresh", id="refresh", message=lambda: Refresh("horde"))
-            yield Static("never answered yet", id="horde-age", classes="muted", markup=False)
-            stale = Static(STALE_TEXT, id="horde-stale", classes="muted", markup=False)
+            yield HotZone(tr("community.horde.title.refresh"), id="refresh", message=lambda: Refresh("horde"))
+            yield Static(tr("community.horde.age.never"), id="horde-age", classes="muted", markup=False)
+            stale = Static(tr("community.horde.stale"), id="horde-stale", classes="muted", markup=False)
             stale.display = False
             yield stale
         with VerticalScroll(classes="grow"):
-            yield Static("Kudos", classes="section-title", id="kudos-title", markup=False)
+            yield Static(tr("community.horde.title.kudos"), classes="section-title", id="kudos-title", markup=False)
             yield Static("", classes="numeric figure", id="kudos-earned", markup=False)
             yield Static("", classes="numeric figure", id="kudos-jobs", markup=False)
             yield Static("", classes="numeric figure", id="kudos-per-job", markup=False)
             yield Static("", classes="numeric figure", id="kudos-per-hour", markup=False)
             yield Static("", classes="numeric figure", id="kudos-last", markup=False)
             yield Sparkline((), width=_SPARK_WIDTH, id="kudos-spark")
-            yield Static(KUDOS_HINT, classes="muted gap", id="kudos-hint", markup=False)
-            yield Static("Account", classes="section-title", id="account-title", markup=False)
+            yield Static(tr("community.horde.hint"), classes="muted gap", id="kudos-hint", markup=False)
+            yield Static(tr("community.horde.title.account"), classes="section-title", id="account-title", markup=False)
             yield Static("", id="account-name", markup=False)
             yield Static("", id="account-kudos", markup=False)
             with Horizontal(classes="row", id="account-pills"):
                 yield Pill("", "neutral", id="account-trusted")
                 yield Pill("", "neutral", id="account-suspicious")
                 yield Pill("", "neutral", id="account-invited")
-            yield ClickableRow(("Show account breakdown",), id="account-details-toggle")
+            yield ClickableRow((tr("community.horde.toggle.show"),), id="account-details-toggle")
             yield Static("", id="account-breakdown", markup=False)
             yield Static("", classes="gap", id="account-usage", markup=False)
-            yield Static(ACCOUNT_EMPTY, classes="muted", id="account-empty", markup=False)
-            yield Static("Your workers", classes="section-title", id="workers-title", markup=False)
-            header = Static(WORKERS_HEADER, classes="muted", id="workers-header", markup=False)
+            yield Static(tr("community.horde.empty.account"), classes="muted", id="account-empty", markup=False)
+            yield Static(tr("community.horde.title.workers"), classes="section-title", id="workers-title", markup=False)
+            header = Static(tr("community.horde.header.workers"), classes="muted", id="workers-header", markup=False)
             header.display = False
             yield header
             with Vertical(id="workers-list"):
@@ -298,32 +293,32 @@ class HordePane(Pane):
             detail = Static("", id="worker-detail", markup=False)
             detail.display = False
             yield detail
-            yield Static(WORKERS_EMPTY, classes="muted", id="workers-empty", markup=False)
-            yield Static("Horde", classes="section-title", id="horde-title", markup=False)
+            yield Static(tr("community.horde.empty.workers"), classes="muted", id="workers-empty", markup=False)
+            yield Static(tr("community.horde.title.horde"), classes="section-title", id="horde-title", markup=False)
             with Horizontal(classes="row", id="modes-row"):
-                maintenance = Pill("maintenance", "warn", id="mode-maintenance")
+                maintenance = Pill(tr("community.horde.mode.maintenance"), "warn", id="mode-maintenance")
                 maintenance.display = False
                 yield maintenance
-                invite = Pill("invite only", "info", id="mode-invite")
+                invite = Pill(tr("community.horde.mode.invite_only"), "info", id="mode-invite")
                 invite.display = False
                 yield invite
-                raid = Pill("raid", "warn", id="mode-raid")
+                raid = Pill(tr("community.horde.mode.raid"), "warn", id="mode-raid")
                 raid.display = False
                 yield raid
-            open_line = Static(MODES_OPEN, id="modes-open", markup=False)
+            open_line = Static(tr("community.horde.open"), id="modes-open", markup=False)
             open_line.display = False
             yield open_line
-            yield Static(MODES_EMPTY, classes="muted", id="modes-empty", markup=False)
+            yield Static(tr("community.horde.modes.empty"), classes="muted", id="modes-empty", markup=False)
             news_1 = Static("", id="news-1", markup=False)
             news_1.display = False
             yield news_1
             news_2 = Static("", classes="gap", id="news-2", markup=False)
             news_2.display = False
             yield news_2
-            yield Static("Skipped reasons", classes="section-title", id="skipped-title", markup=False)
+            yield Static(tr("community.horde.title.skipped"), classes="section-title", id="skipped-title", markup=False)
             with Vertical(id="skipped-list"):
                 pass
-            yield Static(SKIPPED_EMPTY, classes="muted", id="skipped-empty", markup=False)
+            yield Static(tr("community.horde.empty.skipped"), classes="muted", id="skipped-empty", markup=False)
 
     # --- state ----------------------------------------------------------------------
 
@@ -343,18 +338,21 @@ class HordePane(Pane):
         session = state.session
         reward = next((row.reward for row in reversed(state.jobs) if row.reward is not None), None)
         figures = (
-            ("#kudos-earned", "earned this session", _number(session.get("kudos_total"))),
+            ("#kudos-earned", tr("community.horde.kudos.earned", value=_number(session.get("kudos_total")))),
             (
                 "#kudos-jobs",
-                "jobs",
-                f"{_count(session.get('jobs_submitted'))} submitted · {_count(session.get('jobs_faulted'))} faulted",
+                tr(
+                    "community.horde.kudos.jobs",
+                    submitted=_count(session.get("jobs_submitted")),
+                    faulted=_count(session.get("jobs_faulted")),
+                ),
             ),
-            ("#kudos-per-job", "kudos per job", _number(session.get("kudos_per_job"))),
-            ("#kudos-per-hour", "kudos per hour", _number(session.get("kudos_per_hour"))),
-            ("#kudos-last", "last reward", _number(reward)),
+            ("#kudos-per-job", tr("community.horde.kudos.per_job", value=_number(session.get("kudos_per_job")))),
+            ("#kudos-per-hour", tr("community.horde.kudos.per_hour", value=_number(session.get("kudos_per_hour")))),
+            ("#kudos-last", tr("community.horde.kudos.last", value=_number(reward))),
         )
-        for widget_id, label, value in figures:
-            self.query_one(widget_id, Static).update(f"{label}  {value}")
+        for widget_id, text in figures:
+            self.query_one(widget_id, Static).update(terminal_safe(text))
         series = session.get("kudos_per_minute")
         values = tuple(float(value) for value in series) if isinstance(series, list | tuple) else ()
         self.query_one("#kudos-spark", Sparkline).series = values
@@ -365,6 +363,7 @@ class HordePane(Pane):
         Field names per ``UserDetails`` (``docs/horde-swagger.json``): ``username``,
         ``kudos``, ``trusted``, ``suspicious``, ``worker_invited``, ``kudos_details``,
         ``usage`` (``UsageDetails``) and ``contributions`` (``ContributionsDetails``).
+        The ``kudos_details`` keys stay literal: they are the schema's own names.
         """
         account = state.account if isinstance(state.account, dict) else None
         has_account = account is not None
@@ -375,29 +374,38 @@ class HordePane(Pane):
             self.query_one(widget_id).display = has_account and self._account_details_open
         if account is None:
             return
-        self.query_one("#account-name", Static).update(f"username  {_text(account.get('username'))}")
-        self.query_one("#account-kudos", Static).update(f"kudos  {_number(account.get('kudos'))}")
+        self.query_one("#account-name", Static).update(
+            terminal_safe(tr("community.horde.account.username", value=_text(account.get("username"))))
+        )
+        self.query_one("#account-kudos", Static).update(
+            terminal_safe(tr("community.horde.account.kudos", value=_number(account.get("kudos"))))
+        )
         trusted = bool(account.get("trusted"))
         # ``suspicious`` and ``worker_invited`` are counts in UserDetails, not booleans.
         # Zero suspicion is not suspicious; zero invitations means this account cannot add workers.
         suspicious_n = _whole(account.get("suspicious")) or 0
         invited_n = _whole(account.get("worker_invited")) or 0
         self.query_one("#account-trusted", Pill).set(
-            "trusted" if trusted else "not trusted", "ok" if trusted else "neutral"
+            tr("community.horde.pill.trusted") if trusted else tr("community.horde.pill.not_trusted"),
+            "ok" if trusted else "neutral",
         )
         self.query_one("#account-suspicious", Pill).set(
-            f"suspicious {suspicious_n}" if suspicious_n else "not suspicious",
+            tr("community.horde.pill.suspicious", count=suspicious_n)
+            if suspicious_n
+            else tr("community.horde.pill.not_suspicious"),
             "warn" if suspicious_n else "neutral",
         )
         self.query_one("#account-invited", Pill).set(
-            f"invited {invited_n}" if invited_n else "not invited",
+            tr("community.horde.pill.invited", count=invited_n)
+            if invited_n
+            else tr("community.horde.pill.not_invited"),
             "warn" if invited_n else "neutral",
         )
         details = account.get("kudos_details")
         breakdown = (
             "\n".join(f"{key}  {_count(value)}" for key, value in details.items())
             if isinstance(details, dict) and details
-            else "breakdown  —"
+            else tr("community.horde.account.breakdown.dash")
         )
         self.query_one("#account-breakdown", Static).update(breakdown)
         usage_lines: list[str] = []
@@ -405,15 +413,21 @@ class HordePane(Pane):
         contributions = account.get("contributions")
         if isinstance(usage, dict):
             if usage.get("megapixelsteps") is not None:
-                usage_lines.append(f"usage megapixelsteps  {_count(usage['megapixelsteps'])}")
+                usage_lines.append(tr("community.horde.usage.megapixelsteps", count=_count(usage["megapixelsteps"])))
             if usage.get("requests") is not None:
-                usage_lines.append(f"usage requests  {_count(usage['requests'])}")
+                usage_lines.append(tr("community.horde.usage.requests", count=_count(usage["requests"])))
         if isinstance(contributions, dict):
             if contributions.get("megapixelsteps") is not None:
-                usage_lines.append(f"contributions megapixelsteps  {_count(contributions['megapixelsteps'])}")
+                usage_lines.append(
+                    tr("community.horde.contributions.megapixelsteps", count=_count(contributions["megapixelsteps"]))
+                )
             if contributions.get("fulfillments") is not None:
-                usage_lines.append(f"contributions fulfillments  {_count(contributions['fulfillments'])}")
-        self.query_one("#account-usage", Static).update("\n".join(usage_lines) if usage_lines else "usage  —")
+                usage_lines.append(
+                    tr("community.horde.contributions.fulfillments", count=_count(contributions["fulfillments"]))
+                )
+        self.query_one("#account-usage", Static).update(
+            terminal_safe("\n".join(usage_lines) if usage_lines else tr("community.horde.account.usage.dash"))
+        )
 
     # --- workers ----------------------------------------------------------------------
 
@@ -432,7 +446,13 @@ class HordePane(Pane):
         :func:`~basalt_worker.console.terminal_safe`.
         """
         online = worker.get("online")
-        online_cell = "online" if online is True else "offline" if online is False else _MISSING
+        online_cell = (
+            tr("community.horde.cell.online")
+            if online is True
+            else tr("community.horde.cell.offline")
+            if online is False
+            else _MISSING
+        )
         models = worker.get("models")
         model = (
             terminal_safe(", ".join(str(entry) for entry in models))
@@ -485,17 +505,23 @@ class HordePane(Pane):
         kudos = worker.get("kudos_details")
         kudos = kudos if isinstance(kudos, dict) else {}
         messages = worker.get("messages")
-        flags = [word for word, key in _FLAG_KEYS if worker.get(key) is True]
+        flags = [tr(f"community.horde.flag.{key}") for key in _FLAG_KEYS if worker.get(key) is True]
         lines = [
-            f"uptime  {_duration(worker.get('uptime'))}",
-            f"fulfilled  {_count(worker.get('requests_fulfilled'))}",
-            f"uncompleted  {_count(worker.get('uncompleted_jobs'))}",
-            f"nonconformant  {_count(worker.get('nonconformant_replies'))}",
-            f"performance  {_text(worker.get('performance'))}",
-            f"kudos generated  {_number(kudos.get('generated'))}",
-            f"uptime kudos  {_count(kudos.get('uptime'))}",
-            "flags  " + (", ".join(flags) if flags else "no flags"),
-            f"messages  {_count(len(messages)) if isinstance(messages, list) else _MISSING}",
+            tr("community.horde.detail.uptime", value=_duration(worker.get("uptime"))),
+            tr("community.horde.detail.fulfilled", value=_count(worker.get("requests_fulfilled"))),
+            tr("community.horde.detail.uncompleted", value=_count(worker.get("uncompleted_jobs"))),
+            tr("community.horde.detail.nonconformant", value=_count(worker.get("nonconformant_replies"))),
+            tr("community.horde.detail.performance", value=_text(worker.get("performance"))),
+            tr("community.horde.detail.kudos_generated", value=_number(kudos.get("generated"))),
+            tr("community.horde.detail.uptime_kudos", value=_count(kudos.get("uptime"))),
+            tr(
+                "community.horde.detail.flags",
+                flags=", ".join(flags) if flags else tr("community.horde.detail.flags.none"),
+            ),
+            tr(
+                "community.horde.detail.messages",
+                value=_count(len(messages)) if isinstance(messages, list) else _MISSING,
+            ),
         ]
         return "\n".join(lines)
 
@@ -590,7 +616,9 @@ class HordePane(Pane):
         listing = self.query_one("#skipped-list", Vertical)
         listing.remove_children()  # the lines carry no DOM ids: the swap cannot collide
         lines = [
-            terminal_safe(f"{reason} ×{count} — {SKIPPED_REASONS.get(str(reason), _UNKNOWN_SKIP)}")
+            terminal_safe(
+                tr("community.horde.skip.line", reason=str(reason), count=count, wording=_skip_wording(reason))
+            )
             for reason, count in entries
         ]
         if lines:
@@ -604,7 +632,7 @@ class HordePane(Pane):
         if zone_id == "account-details-toggle" and self._state is not None:
             self._account_details_open = not self._account_details_open
             self.query_one("#account-details-toggle", ClickableRow).cells = (
-                "Hide account breakdown" if self._account_details_open else "Show account breakdown",
+                tr("community.horde.toggle.hide" if self._account_details_open else "community.horde.toggle.show"),
             )
             self._render_account(self._state)
             return

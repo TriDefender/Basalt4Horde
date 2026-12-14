@@ -10,6 +10,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, Static
 
+from basalt_worker.i18n import tr
 from basalt_worker.tui.messages import CardOverride
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -40,12 +41,14 @@ _FIELD_NAMES = (
     "image_transports",
     "priority_usernames",
 )
-_EDITABLE_FIELDS: tuple[tuple[str, str, str], ...] = (
-    ("model_name", "Advertised model name", "text"),
-    ("max_length", "Maximum output tokens (1–16,384)", "integer"),
-    ("image_transports", "Image transports (comma-separated; blank = auto)", "list"),
-    ("priority_usernames", "Priority usernames (comma-separated)", "list"),
-    ("tools_max_temperature", "Tools maximum temperature", "number"),
+#: The editable declarations: ``(the field's name in the settings and the card,
+#: the value kind the input parses)``. Labels are ``model_card.field.<field>`` keys.
+_EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("model_name", "text"),
+    ("max_length", "integer"),
+    ("image_transports", "list"),
+    ("priority_usernames", "list"),
+    ("tools_max_temperature", "number"),
 )
 _SWITCH_FIELDS = ("prompt_jobs", "chat_jobs")
 
@@ -55,6 +58,12 @@ def _plain(value: Any) -> str:
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, ensure_ascii=False, sort_keys=True)
     return str(value)
+
+
+def _source(value: str) -> str:
+    if value in {"default", "engine", "probe", "user", "horde"}:
+        return tr(f"model_card.source.{value}")
+    return value
 
 
 def _suggestions(note: str) -> list[str]:
@@ -90,26 +99,30 @@ class ModelCardPane(Pane):
         self._awaiting_rebuild = False
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title")
         with VerticalScroll(id="card-scroll"):
-            yield Static("No model card has been derived yet.", classes="muted", id="card-empty")
+            yield Static(tr("model_card.empty"), classes="muted", id="card-empty")
             yield Static("", id="card-status")
-            yield Static("", id="card-fields")
-            yield Static("Capabilities advertised to Horde", classes="section-title", id="card-edit-title")
-            for field, label, _kind in _EDITABLE_FIELDS:
+            yield Static("", id="card-fields", markup=False)
+            yield Static(tr("model_card.edit_title"), classes="section-title", id="card-edit-title")
+            for field, _kind in _EDITABLE_FIELDS:
                 with Vertical(id=f"card-control-{field}", classes="card-control"):
-                    yield Static(label, classes="muted field-label")
+                    yield Static(tr(f"model_card.field.{field}"), classes="muted field-label")
                     if field == "max_length":
                         yield Static("", id="card-current-max_length", classes="muted")
                     with Horizontal(classes="card-edit-row"):
                         yield Input(id=f"card-input-{field}")
                         yield HotZone(
-                            "Apply", id=f"card-apply-{field}", message=lambda name=field: self._input_message(name)
+                            tr("model_card.apply"),
+                            id=f"card-apply-{field}",
+                            message=lambda name=field: self._input_message(name),
                         )
                         yield HotZone(
-                            "Auto", id=f"card-auto-{field}", message=lambda name=field: self._auto_message(name)
+                            tr("model_card.auto"),
+                            id=f"card-auto-{field}",
+                            message=lambda name=field: self._auto_message(name),
                         )
-            yield Static("Model name suggestions", classes="section-title", id="card-suggestions-title")
+            yield Static(tr("model_card.suggestions_title"), classes="section-title", id="card-suggestions-title")
             for index in range(5):
                 yield HotZone(
                     "",
@@ -118,9 +131,9 @@ class ModelCardPane(Pane):
                     disabled=True,
                     message=lambda i=index: self._suggestion_message(i),
                 )
-            yield Static("Job request sent to Horde", classes="section-title", id="card-preview-title")
-            yield Static("", id="card-preview")
-            yield HotZone("Reset all card overrides", id="card-reset")
+            yield Static(tr("model_card.preview_title"), classes="section-title", id="card-preview-title")
+            yield Static("", id="card-preview", markup=False)
+            yield HotZone(tr("model_card.reset"), id="card-reset")
 
     def on_mount(self) -> None:
         self._refresh_content()
@@ -145,53 +158,69 @@ class ModelCardPane(Pane):
         card = state.card
         if not self._settings_initialized and state.settings is not None:
             self._syncing_inputs = True
-            for field, _label, _kind in _EDITABLE_FIELDS:
+            for field, _kind in _EDITABLE_FIELDS:
                 self._set_input(field, getattr(state.settings.card, field, None))
             self._syncing_inputs = False
             self._settings_initialized = True
         elif state.settings is not None and self._pending_commits:
             self._syncing_inputs = True
             for field in self._pending_commits:
-                if field in {name for name, _label, _kind in _EDITABLE_FIELDS}:
+                if field in {name for name, _kind in _EDITABLE_FIELDS}:
                     self._set_input(field, getattr(state.settings.card, field, None))
             self._syncing_inputs = False
             self._pending_commits.clear()
         self.query_one("#card-empty", Static).display = card is None
-        self.query_one("#card-status", Static).update(
-            f"Readiness: {'READY' if state.card_ready else 'NOT READY'}"
-            + (f" · {state.card_reason}" if state.card_reason else "")
-            + (" · Horde facts stale; suggestions may be outdated." if state.horde_stale else "")
-            + (
-                " · Override saved; waiting for runtime card rebuild. Preview shows the last advertised body."
-                if self._awaiting_rebuild
-                else ""
+        status_segments = [
+            tr(
+                "model_card.status.readiness",
+                status=tr("model_card.status.ready" if state.card_ready else "model_card.status.not_ready"),
             )
-        )
+        ]
+        if state.card_reason:
+            status_segments.append(state.card_reason)
+        if state.horde_stale:
+            status_segments.append(tr("model_card.status.stale"))
+        if self._awaiting_rebuild:
+            status_segments.append(tr("model_card.status.awaiting"))
+        self.query_one("#card-status", Static).update(" · ".join(status_segments))
         lines: list[str] = []
         for name in _FIELD_NAMES:
             field = card.fields.get(name) if card else None
             if field is None:
                 continue
             note = f" · {field.note}" if field.note else ""
-            label = "Context length · read-only" if name == "max_context_length" else name
-            lines.append(f"{label}: {_plain(field.value)}  [{field.source}]{note}")
+            label = tr("model_card.field.context_length") if name == "max_context_length" else name
+            lines.append(f"{label}: {_plain(field.value)}  [{_source(field.source)}]{note}")
         for name in _SWITCH_FIELDS:
             if card and name in card.fields:
                 preference = getattr(state.settings.card, name) if state.settings is not None else None
                 effective = bool(card.fields[name].value)
-                label = "Chat" if name == "chat_jobs" else "Prompt"
-                preference_text = "On" if preference is True else "Off" if preference is False else "Auto"
-                lines.append(
-                    f"{label} jobs · preference {preference_text} · effective {'available' if effective else 'unavailable'}"
+                label = tr("model_card.jobs.chat") if name == "chat_jobs" else tr("model_card.jobs.prompt")
+                preference_text = (
+                    tr("model_card.jobs.on")
+                    if preference is True
+                    else tr("model_card.jobs.off")
+                    if preference is False
+                    else tr("model_card.auto")
                 )
-                label = "Chat jobs" if name == "chat_jobs" else "Prompt jobs"
-                self._ensure_action(f"card-override-{name}", f"Change {label} preference", name)
-        self.query_one("#card-fields", Static).update("\n".join(lines) or "No advertised fields.")
+                effective_text = tr("model_card.jobs.available") if effective else tr("model_card.jobs.unavailable")
+                lines.append(
+                    tr("model_card.jobs.line", label=label, preference=preference_text, effective=effective_text)
+                )
+                full_label = (
+                    tr("model_card.jobs.chat_full") if name == "chat_jobs" else tr("model_card.jobs.prompt_full")
+                )
+                self._ensure_action(f"card-override-{name}", tr("model_card.jobs.change", label=full_label), name)
+        self.query_one("#card-fields", Static).update("\n".join(lines) or tr("model_card.fields.none"))
         max_length_field = card.fields.get("max_length") if card else None
         current_max_length = (
-            "Current advertised value: unavailable"
+            tr("model_card.current.unavailable")
             if max_length_field is None
-            else f"Current advertised value: {_plain(max_length_field.value)} tokens · {max_length_field.source}"
+            else tr(
+                "model_card.current.value",
+                value=_plain(max_length_field.value),
+                source=_source(max_length_field.source),
+            )
         )
         self.query_one("#card-current-max_length", Static).update(current_max_length)
         model_field = card.fields.get("models") if card else None
@@ -201,13 +230,13 @@ class ModelCardPane(Pane):
             zone = self.query_one(f"#card-suggestion-{index}", HotZone)
             zone.display = index < len(suggestions)
             if zone.display:
-                zone.update(f"Apply suggestion · {suggestions[index]}")
+                zone.update(tr("model_card.suggestion.apply", value=suggestions[index]))
                 zone.disabled = False
             else:
                 zone.update("")
                 zone.disabled = True
         preview = json.dumps(state.card_preview, ensure_ascii=False, indent=2, sort_keys=True)
-        self.query_one("#card-preview", Static).update(preview or "No pop body preview available.")
+        self.query_one("#card-preview", Static).update(preview or tr("model_card.preview.none"))
 
     def _ensure_action(self, widget_id: str, label: str, field: str) -> None:
         existing = self.query(f"#{widget_id}")
@@ -226,7 +255,7 @@ class ModelCardPane(Pane):
     def _input_message(self, field: str) -> CardOverride:
         """Parse one typed value and defer canonicalizing its draft until settings save succeeds."""
         text = self.query_one(f"#card-input-{field}", Input).value.strip()
-        kind = next(kind for name, _label, kind in _EDITABLE_FIELDS if name == field)
+        kind = next(kind for name, kind in _EDITABLE_FIELDS if name == field)
         if field in {"max_length", "max_context_length", "threads", "tools_max_temperature"} and not text:
             value: Any = None
         elif kind == "list":
@@ -258,13 +287,13 @@ class ModelCardPane(Pane):
     def on_input_changed(self, event: Input.Changed) -> None:
         """Retain draft text and avoid overwriting it on an unrelated engine/card refresh."""
         field = (event.input.id or "").removeprefix("card-input-")
-        if field in {name for name, _label, _kind in _EDITABLE_FIELDS} and not self._syncing_inputs:
+        if field in {name for name, _kind in _EDITABLE_FIELDS} and not self._syncing_inputs:
             self._drafts[field] = event.value
             self._pending_commits.discard(field)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         field = (event.input.id or "").removeprefix("card-input-")
-        if field in {name for name, _label, _kind in _EDITABLE_FIELDS}:
+        if field in {name for name, _kind in _EDITABLE_FIELDS}:
             self.post_message(self._input_message(field))
 
     def on_hot_zone_selected(self, event: HotZone.Selected) -> None:

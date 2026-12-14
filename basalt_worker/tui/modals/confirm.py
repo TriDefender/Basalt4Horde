@@ -15,6 +15,9 @@ from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
+from basalt_worker.i18n import tr
+from basalt_worker.tui.widgets.hot_zone import localized_bindings
+
 __all__ = ["Confirm"]
 
 _DIALOG_CSS = """
@@ -45,7 +48,8 @@ class Confirm(ModalScreen[bool]):
     Args:
         title: The dialog's title (plain text; rendered escaped).
         body: The question's body (plain text; rendered escaped).
-        confirm_label: The confirm button's label (plain text; rendered escaped).
+        confirm_label: The confirm button's label (plain text; rendered
+            escaped); ``None`` shows the localized default ("Confirm").
         danger: Give the confirm button the ``error`` variant.
         require_text: When set, the confirm button stays disabled until the
             typed text equals this string exactly; the hint line names it.
@@ -53,6 +57,8 @@ class Confirm(ModalScreen[bool]):
 
     AUTO_FOCUS = None  # focused explicitly in on_mount, where require_text is known
     BINDINGS = [("escape", "cancel", "Cancel")]
+    #: English binding descriptions → translation keys, resolved when the dialog is built.
+    BINDING_TEXT_KEYS = {"Cancel": "shell.key.cancel"}
     CSS = _DIALOG_CSS
 
     def __init__(
@@ -60,14 +66,15 @@ class Confirm(ModalScreen[bool]):
         title: str,
         body: str,
         *,
-        confirm_label: str = "Confirm",
+        confirm_label: str | None = None,
         danger: bool = False,
         require_text: str | None = None,
     ) -> None:
         super().__init__()
+        self._bindings = localized_bindings(self._bindings, self.BINDING_TEXT_KEYS)
         self.title_text = title
         self.body_text = body
-        self.confirm_label_text = confirm_label
+        self.confirm_label_text = confirm_label if confirm_label is not None else tr("shell.modal.confirm")
         self.danger = danger
         self.require_text = require_text
 
@@ -77,11 +84,11 @@ class Confirm(ModalScreen[bool]):
             yield Static(escape(self.body_text), id="body")
             if self.require_text is not None:
                 yield Input(id="required")
-                yield Static(f'Type "{self.require_text}" to confirm.', id="hint", classes="muted")
+                yield Static(tr("shell.modal.require_text", text=self.require_text), id="hint", classes="muted")
             else:
-                yield Static("Enter confirms. Escape cancels.", id="hint", classes="muted")
+                yield Static(tr("shell.modal.enter_hint"), id="hint", classes="muted")
             with Horizontal(classes="row"):
-                yield Button(escape("Cancel"), id="cancel")
+                yield Button(escape(tr("shell.key.cancel")), id="cancel")
                 yield Button(
                     escape(self.confirm_label_text),
                     id="confirm",

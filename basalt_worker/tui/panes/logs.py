@@ -16,6 +16,7 @@ from textual.events import Resize
 from textual.widgets import Checkbox, Input, RichLog, Static
 
 from basalt_worker.console import terminal_safe
+from basalt_worker.i18n import tr
 from basalt_worker.logsink import redact
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -78,19 +79,23 @@ class LogsPane(Pane):
     # --- composition ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        yield Static(tr("nav." + self.NAME), classes="section-title", id="pane-title")
         with Horizontal(classes="row", id="log-controls"):
-            yield HotZone(f"Level: {self._min_level.upper()}", id="level")
-            yield Input(placeholder="filter…", id="filter")
-            yield Checkbox("Follow", value=True, id="autoscroll")
+            yield HotZone(self._level_label(), id="level")
+            yield Input(placeholder=tr("activity.logs.filter_placeholder"), id="filter")
+            yield Checkbox(tr("activity.logs.follow"), value=True, id="autoscroll")
         yield Static(self._hint_text(), id="log-hint", classes="muted")
         yield RichLog(wrap=True, highlight=False, min_width=_WRAP_MIN_WIDTH, id="log", classes="grow")
+
+    def _level_label(self) -> str:
+        """The level zone's label; the level token itself stays a raw severity name."""
+        return tr("activity.logs.level", level=self._min_level.upper())
 
     def _hint_text(self) -> str:
         """The hint line: the log file's path, or the no-file sentence."""
         if self.log_path is None:
-            return "No log file in this session"
-        return f"Log file: {self.log_path}"
+            return tr("activity.logs.no_file")
+        return tr("activity.logs.file", path=self.log_path)
 
     def on_resize(self, event: Resize) -> None:
         """Rewrite the view when the pane got wider or narrower.
@@ -174,7 +179,7 @@ class LogsPane(Pane):
             return
         index = _LEVELS.index(self._min_level)
         self._min_level = _LEVELS[(index + 1) % len(_LEVELS)]
-        event.hot_zone.update(f"Level: {self._min_level.upper()}")
+        event.hot_zone.update(self._level_label())
         self._rebuild()
 
     def on_input_changed(self, event: Input.Changed) -> None:
