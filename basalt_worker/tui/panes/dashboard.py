@@ -25,7 +25,8 @@ from textual.events import Resize
 from textual.markup import escape
 from textual.widgets import Static
 
-from basalt_worker.tui.job_table import JOB_HEADER, job_cells
+from basalt_worker.console import terminal_safe
+from basalt_worker.tui.job_table import JOB_HEADER, LiteralRow, job_cells
 from basalt_worker.tui.messages import AlertDismiss, JobSelect, PaneOpen, WorkerStart, WorkerStop
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -392,7 +393,7 @@ class DashboardPane(Pane):
                 row_id = f"job-{fragment}-{suffix}"
                 suffix += 1
             seen_ids.add(row_id)
-            rows_to_mount.append(ClickableRow(self._job_cells(row), id=row_id, classes="job-row"))
+            rows_to_mount.append(LiteralRow(self._job_cells(row), id=row_id, classes="job-row"))
             self._job_by_row[row_id] = row.job_id
         self._rebuild_jobs(rows_to_mount)
 
@@ -414,7 +415,13 @@ class DashboardPane(Pane):
 
     @staticmethod
     def _job_cells(row: JobRow) -> tuple[str, ...]:
-        """One job row's cells, padded to the table's columns so they line up under the header."""
+        """One job row's cells, padded to the table's columns so they line up under the header.
+
+        The model name and the fault reason are text from outside; they go through
+        :func:`~basalt_worker.console.terminal_safe` before the columns are laid out, so
+        the padding counts what will really be shown and the terminal obeys nothing hidden
+        in them.
+        """
         values = (
             row.state,
             row.kind or _MISSING,
@@ -423,7 +430,7 @@ class DashboardPane(Pane):
             _number(row.reward),
             row.fault_reason or _MISSING,
         )
-        return job_cells(values)
+        return job_cells(tuple(terminal_safe(value) for value in values))
 
     def _render_alerts(self, state: UiState) -> None:
         """Per alert (oldest first): a level pill, the title and body, and a dismiss zone."""

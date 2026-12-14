@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from basalt_worker.adapters.basalt_client import BasaltClient, BasaltError
 from basalt_worker.adapters.horde_client import HordeClient, HordeError
 from basalt_worker.config.instance_lock import InstanceLock
+from basalt_worker.console import terminal_safe
 from basalt_worker.core.model_card import ModelCard
 from basalt_worker.core.stats import SessionStats, should_alert_faults
 from basalt_worker.engine import capabilities
@@ -81,13 +82,15 @@ def _given_text(job: dict[str, Any]) -> dict[str, Any]:
     """What a job was given, for the interface's eyes only: its prompt, or the chat's messages.
 
     Nothing else of the pop is kept. A chat message whose content is not text is named, not
-    kept, and the whole is capped at :data:`_PROMPT_CHARS` characters per job.
+    kept, and the whole is capped at :data:`_PROMPT_CHARS` characters per job. Text that is
+    shown goes through :func:`~basalt_worker.console.terminal_safe`: the terminal must not
+    obey control characters a request may carry inside its prompt.
     """
     payload = job.get("payload") or {}
     if not isinstance(payload, dict):
         return {"kind": "chat" if job.get("chat") else "prompt"}
     if not job.get("chat"):
-        prompt = str(payload.get("prompt") or "")
+        prompt = terminal_safe(str(payload.get("prompt") or ""))
         return {"kind": "prompt", "prompt": _clip(prompt, 0)[0]}
     messages: list[dict[str, str]] = []
     used = 0
@@ -95,8 +98,8 @@ def _given_text(job: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(message, dict) or used > _PROMPT_CHARS:
             continue
         content = message.get("content")
-        text, used = _clip(content if isinstance(content, str) else "(not text)", used)
-        messages.append({"role": str(message.get("role") or ""), "content": text})
+        text, used = _clip(terminal_safe(content) if isinstance(content, str) else "(not text)", used)
+        messages.append({"role": terminal_safe(str(message.get("role") or "")), "content": text})
     return {"kind": "chat", "messages": messages}
 
 

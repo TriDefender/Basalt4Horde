@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from textual.widgets import Static
 
+from basalt_worker.console import terminal_safe
 from basalt_worker.engine.events import JobEvent
 from basalt_worker.engine.jobs_types import Outcome
 from basalt_worker.tui.app import BridgeApp
@@ -334,6 +335,43 @@ async def test_toggling_off_then_on_refetches_through_the_door() -> None:
         await settle(pilot, app)
         assert plain_text(pane.query_one("#job-text", Static)).startswith("user: hi")
         assert len(fake.named("job_payload")) == 2  # asked again, never cached
+
+
+#: The prompts the display must survive: markup brackets, the characters a terminal obeys,
+#: a lone surrogate, emoji the console encoding may not carry, and lengths at the cap.
+NASTY_PROMPTS = (
+    "plain prompt",
+    "[bold red]markup[/] everywhere",
+    "[System] note [INST] x [/INST] [TODO]",
+    "a\x1b[2Jb\x00c\td\ne\x1b]0;t\x07f",
+    "\ud800 lone surrogate",
+    "\U0001f600 emoji \U0001f1e6\U0001f1f3 flag",
+    "x" * 16384,
+    "word " * 3999 + "word",
+)
+
+
+async def test_nasty_prompts_render_without_taking_the_shell_down() -> None:
+    """The reported crash, reproduced end to end: with prompt text on, browse prompts the
+    markup parser, the renderer and the console encoding could each choke on. The shell
+    survives every one; what it shows is the payload minus what a terminal would obey."""
+    app, fake = build_app()
+    async with app.run_test(size=(100, 30)) as pilot:
+        pane = await open_jobs(pilot, app)
+        fake.shown = True
+        await pilot.click("#privacy")
+        await settle(pilot, app)
+        job_ids = [row.job_id for row in app._store.state.jobs]
+        assert len(job_ids) >= 4, "the demo ring must hold enough jobs to keep rotating"
+        for index, text in enumerate(NASTY_PROMPTS):
+            job_id = job_ids[index % len(job_ids)]  # rotate: every click moves the selection
+            fake.payloads[job_id] = {"kind": "prompt", "prompt": text}
+            await pilot.click(f"#job-{job_id}")
+            await settle(pilot, app)
+            assert app._exception is None, f"the shell died on {text[:24]!r}"
+            shown = plain_text(pane.query_one("#job-text", Static))
+            assert "\x1b" not in shown and "\x00" not in shown  # nothing for a terminal to obey
+            assert shown == terminal_safe(text), f"the shown text lost or gained something: {text[:24]!r}"
 
 
 # --------------------------------------------------------------------------- #

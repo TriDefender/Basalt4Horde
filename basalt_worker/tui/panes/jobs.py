@@ -22,10 +22,11 @@ from typing import Any, ClassVar
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.markup import escape
 from textual.widgets import Static
 
+from basalt_worker.console import terminal_safe
 from basalt_worker.engine.jobs_types import Outcome
+from basalt_worker.tui.job_table import LiteralRow
 from basalt_worker.tui.messages import JobSelect, PrivacyToggle
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import JobRow, UiState
@@ -222,22 +223,26 @@ class JobsPane(Pane):
     # --- composition ----------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        # Every Static here is data, not decoration: markup is off so a prompt, a job id or
+        # a fault reason shows exactly as it is — nothing parsed, nothing swallowed.
+        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
         with Horizontal(classes="row", id="jobs-controls"):
             yield HotZone(f"Filter: {self._filter.title()}", id="filter")
             yield HotZone("Prompt text: off", id="privacy", message=lambda: PrivacyToggle(None))
-            yield Static("0 jobs · 0 running", classes="muted", id="job-count")
+            yield Static("0 jobs · 0 running", classes="muted", id="job-count", markup=False)
         with Horizontal(id="jobs-split"):
             with VerticalScroll(id="jobs-scroll"):
-                yield Static("State      Job ID", classes="muted", id="jobs-header")
-                yield Static("No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty")
+                yield Static("State      Job ID", classes="muted", id="jobs-header", markup=False)
+                yield Static(
+                    "No jobs yet. First pop registers this worker.", classes="muted", id="jobs-empty", markup=False
+                )
             with VerticalScroll(id="job-details"):
-                yield Static("Job detail", classes="section-title", id="job-detail-title")
+                yield Static("Job detail", classes="section-title", id="job-detail-title", markup=False)
                 for line_id in _DETAIL_IDS:
-                    yield Static("—", classes="detail-line muted", id=line_id)
-                yield Static("Select a job to see its details.", classes="muted", id="job-detail-empty")
-                yield Static("Prompt text", classes="section-title", id="job-text-title")
-                yield Static("Select a job.", id="job-text")
+                    yield Static("—", classes="detail-line muted", id=line_id, markup=False)
+                yield Static("Select a job to see its details.", classes="muted", id="job-detail-empty", markup=False)
+                yield Static("Prompt text", classes="section-title", id="job-text-title", markup=False)
+                yield Static("Select a job.", id="job-text", markup=False)
 
     # --- state ----------------------------------------------------------------------
 
@@ -302,8 +307,13 @@ class JobsPane(Pane):
         self.query_one("#job-count", Static).update(f"{len(visible)} jobs · {running} running")
 
     def _build_row(self, row: JobRow) -> ClickableRow:
-        """One ``ClickableRow`` for ``row``, its ``message`` closing over the real job id."""
-        return ClickableRow(
+        """One row widget for ``row``, its ``message`` closing over the real job id.
+
+        The row is a :class:`~basalt_worker.tui.job_table.LiteralRow`: its cells carry
+        text from the horde, and they render as they are — no markup in them for a
+        parser to swallow.
+        """
+        return LiteralRow(
             self._cells(row),
             id=self._dom_id(row.job_id),
             classes="job-row",
@@ -312,8 +322,14 @@ class JobsPane(Pane):
 
     @staticmethod
     def _cells(row: JobRow) -> tuple[str, ...]:
-        """Keep the state and identity visible beside the full detail pane."""
-        return (f"{row.state:<9}", row.job_id, row.kind or "—", row.model or "—", row.fault_reason or "")
+        """Keep the state and identity visible beside the full detail pane.
+
+        The cells carry text that came from outside (a horde request's job id and model
+        name), so they go through :func:`~basalt_worker.console.terminal_safe`: the
+        terminal must not obey control characters hidden in them.
+        """
+        cells = (row.job_id, row.kind or "—", row.model or "—", row.fault_reason or "")
+        return (f"{row.state:<9}",) + tuple(terminal_safe(cell) for cell in cells)
 
     def _dom_id(self, job_id: str) -> str:
         """A DOM id for ``job_id``: every character outside Textual's id alphabet becomes ``_``, a
@@ -376,8 +392,8 @@ class JobsPane(Pane):
             "detail-prep": f"prep {prep}",
         }
         for line_id, line in facts.items():
-            self.query_one(f"#{line_id}", Static).update(escape(line))
-        self.query_one("#job-detail-title", Static).update(f"Job detail · {escape(row.job_id)}")
+            self.query_one(f"#{line_id}", Static).update(terminal_safe(line))
+        self.query_one("#job-detail-title", Static).update(f"Job detail · {terminal_safe(row.job_id)}")
 
     # --- prompt text ------------------------------------------------------------------
 
@@ -425,16 +441,21 @@ class JobsPane(Pane):
             or self._selected_row(state) is None
         ):
             return
-        self.query_one("#job-text", Static).update(escape(self._payload_text(payload)))
+        self.query_one("#job-text", Static).update(self._payload_text(payload))
 
     @staticmethod
     def _payload_text(payload: Mapping[str, Any] | None) -> str:
-        """The text to show: a prompt job's prompt, or a chat job's ``role: content`` paragraphs."""
+        """The text to show: a prompt job's prompt, or a chat job's ``role: content`` paragraphs.
+
+        The result goes through :func:`~basalt_worker.console.terminal_safe` even though
+        the runtime already tidied what it kept: whatever the payload carries, the text
+        written into ``#job-text`` holds no character the terminal would obey.
+        """
         if not payload:
             return _NOTHING_KEPT
         kind = payload.get("kind")
         if kind == "prompt":
-            return str(payload.get("prompt") or "—")
+            return terminal_safe(str(payload.get("prompt") or "—"))
         if kind == "chat":
             messages = payload.get("messages")
             if isinstance(messages, list):
@@ -444,7 +465,7 @@ class JobsPane(Pane):
                     if isinstance(message, Mapping)
                 ]
                 if paragraphs:
-                    return "\n\n".join(paragraphs)
+                    return terminal_safe("\n\n".join(paragraphs))
         return "—"
 
     # --- controls ---------------------------------------------------------------------

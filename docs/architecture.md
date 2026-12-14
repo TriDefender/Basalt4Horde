@@ -49,6 +49,7 @@ is tested without a terminal, and the interface is tested without a worker.
 | `basalt_worker/engine/` | The asyncio runtime: events, the bus, the ports (the seam), the card builder, the pool, the two job runners, submit retry, the three supervisors. |
 | `basalt_worker/runtime.py` | The composition root: builds the parts and runs them together. |
 | `basalt_worker/logsink.py` | The rotating, redacting file log. |
+| `basalt_worker/console.py` | The console the interface writes through: stream hardening (an unencodable character degrades to an escape, never kills the writer thread) and `terminal_safe`, the display text stripped of the control characters a terminal would obey. |
 | `basalt_worker/tui/` | The interface: messages, the store, the token sheet, the shared widgets, the shell, the panes, the dialogs, the exit guard. |
 | `basalt_worker/cli.py`, `__main__.py` | The command line. |
 | `tests/contract/` | The in-process fakes (horde, Basalt) and the contract tests that hold the parts to their seams. |

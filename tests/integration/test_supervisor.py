@@ -948,6 +948,41 @@ async def test_a_chat_job_keeps_its_messages_and_only_text() -> None:
         }
 
 
+async def test_the_kept_prompt_text_carries_no_terminal_control_characters() -> None:
+    """A request may carry the characters a terminal obeys inside its prompt (an ESC can
+    clear the screen, retitle the window); what is kept for the interface holds none of
+    them — while emoji, Chinese and brackets survive for the console to render."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember(
+            {
+                "id": "j-esc",
+                "payload": {"prompt": "a\x1b[2Jb\x00c\td\ne\x1b]0;pwned\x07f\U0001f600 你好 [System]"},
+            }
+        )
+        assert await h.sup.job_payload("j-esc") == {
+            "kind": "prompt",
+            "prompt": "a[2Jbc\td\ne]0;pwnedf\U0001f600 你好 [System]",
+        }
+
+
+async def test_a_chat_job_keeps_its_role_and_content_terminal_safe_too() -> None:
+    """The same hygiene on both halves of a chat message."""
+    async with harness() as h:
+        await h.sup.set_show_prompts(True)
+        h.sup._remember(
+            {
+                "id": "c-esc",
+                "chat": True,
+                "payload": {"messages": [{"role": "us\x1ber", "content": "hi\x00 \x1b[31m"}]},
+            }
+        )
+        assert await h.sup.job_payload("c-esc") == {
+            "kind": "chat",
+            "messages": [{"role": "user", "content": "hi [31m"}],
+        }
+
+
 async def test_the_kept_text_is_capped_per_job_and_in_how_many_jobs_are_kept() -> None:
     """A long prompt is cut with a marker; only the newest jobs are remembered."""
     async with harness() as h:

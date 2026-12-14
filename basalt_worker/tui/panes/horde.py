@@ -21,9 +21,10 @@ from typing import Any, ClassVar
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.markup import escape
 from textual.widgets import Static
 
+from basalt_worker.console import terminal_safe
+from basalt_worker.tui.job_table import LiteralRow
 from basalt_worker.tui.messages import Refresh
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -135,10 +136,14 @@ def _count(value: object) -> str:
 
 
 def _text(value: object) -> str:
-    """A text value, or the dash when the state has none (empty counts as none)."""
+    """A text value, or the dash when the state has none (empty counts as none).
+
+    The value is the horde's text (an account name, a news title); the terminal must
+    not obey control characters hidden in it, so it goes through ``terminal_safe``.
+    """
     if not isinstance(value, str) or not value:
         return _MISSING
-    return value
+    return terminal_safe(value)
 
 
 def _duration(value: object) -> str:
@@ -188,7 +193,7 @@ def _news_text(entry: dict[str, Any]) -> str:
     title = _text(entry.get("title"))
     content = entry.get("newspiece")
     lines = content.strip().splitlines() if isinstance(content, str) else []
-    first_line = lines[0].strip() if lines else _MISSING
+    first_line = terminal_safe(lines[0].strip()) if lines else _MISSING
     return f"{title}\n{first_line}"
 
 
@@ -255,44 +260,46 @@ class HordePane(Pane):
     # --- composition ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        # Every line here is data, not decoration: markup is off so the horde's text
+        # (an account name, a news line, a worker figure) shows exactly as it is.
+        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
         with Horizontal(classes="row", id="controls"):
             yield HotZone("Refresh", id="refresh", message=lambda: Refresh("horde"))
-            yield Static("never answered yet", id="horde-age", classes="muted")
-            stale = Static(STALE_TEXT, id="horde-stale", classes="muted")
+            yield Static("never answered yet", id="horde-age", classes="muted", markup=False)
+            stale = Static(STALE_TEXT, id="horde-stale", classes="muted", markup=False)
             stale.display = False
             yield stale
         with VerticalScroll(classes="grow"):
-            yield Static("Kudos", classes="section-title", id="kudos-title")
-            yield Static("", classes="numeric figure", id="kudos-earned")
-            yield Static("", classes="numeric figure", id="kudos-jobs")
-            yield Static("", classes="numeric figure", id="kudos-per-job")
-            yield Static("", classes="numeric figure", id="kudos-per-hour")
-            yield Static("", classes="numeric figure", id="kudos-last")
+            yield Static("Kudos", classes="section-title", id="kudos-title", markup=False)
+            yield Static("", classes="numeric figure", id="kudos-earned", markup=False)
+            yield Static("", classes="numeric figure", id="kudos-jobs", markup=False)
+            yield Static("", classes="numeric figure", id="kudos-per-job", markup=False)
+            yield Static("", classes="numeric figure", id="kudos-per-hour", markup=False)
+            yield Static("", classes="numeric figure", id="kudos-last", markup=False)
             yield Sparkline((), width=_SPARK_WIDTH, id="kudos-spark")
-            yield Static(KUDOS_HINT, classes="muted gap", id="kudos-hint")
-            yield Static("Account", classes="section-title", id="account-title")
-            yield Static("", id="account-name")
-            yield Static("", id="account-kudos")
+            yield Static(KUDOS_HINT, classes="muted gap", id="kudos-hint", markup=False)
+            yield Static("Account", classes="section-title", id="account-title", markup=False)
+            yield Static("", id="account-name", markup=False)
+            yield Static("", id="account-kudos", markup=False)
             with Horizontal(classes="row", id="account-pills"):
                 yield Pill("", "neutral", id="account-trusted")
                 yield Pill("", "neutral", id="account-suspicious")
                 yield Pill("", "neutral", id="account-invited")
             yield ClickableRow(("Show account breakdown",), id="account-details-toggle")
-            yield Static("", id="account-breakdown")
-            yield Static("", classes="gap", id="account-usage")
-            yield Static(ACCOUNT_EMPTY, classes="muted", id="account-empty")
-            yield Static("Your workers", classes="section-title", id="workers-title")
-            header = Static(WORKERS_HEADER, classes="muted", id="workers-header")
+            yield Static("", id="account-breakdown", markup=False)
+            yield Static("", classes="gap", id="account-usage", markup=False)
+            yield Static(ACCOUNT_EMPTY, classes="muted", id="account-empty", markup=False)
+            yield Static("Your workers", classes="section-title", id="workers-title", markup=False)
+            header = Static(WORKERS_HEADER, classes="muted", id="workers-header", markup=False)
             header.display = False
             yield header
             with Vertical(id="workers-list"):
                 pass
-            detail = Static("", id="worker-detail")
+            detail = Static("", id="worker-detail", markup=False)
             detail.display = False
             yield detail
-            yield Static(WORKERS_EMPTY, classes="muted", id="workers-empty")
-            yield Static("Horde", classes="section-title", id="horde-title")
+            yield Static(WORKERS_EMPTY, classes="muted", id="workers-empty", markup=False)
+            yield Static("Horde", classes="section-title", id="horde-title", markup=False)
             with Horizontal(classes="row", id="modes-row"):
                 maintenance = Pill("maintenance", "warn", id="mode-maintenance")
                 maintenance.display = False
@@ -303,27 +310,27 @@ class HordePane(Pane):
                 raid = Pill("raid", "warn", id="mode-raid")
                 raid.display = False
                 yield raid
-            open_line = Static(MODES_OPEN, id="modes-open")
+            open_line = Static(MODES_OPEN, id="modes-open", markup=False)
             open_line.display = False
             yield open_line
-            yield Static(MODES_EMPTY, classes="muted", id="modes-empty")
-            news_1 = Static("", id="news-1")
+            yield Static(MODES_EMPTY, classes="muted", id="modes-empty", markup=False)
+            news_1 = Static("", id="news-1", markup=False)
             news_1.display = False
             yield news_1
-            news_2 = Static("", classes="gap", id="news-2")
+            news_2 = Static("", classes="gap", id="news-2", markup=False)
             news_2.display = False
             yield news_2
-            yield Static("Skipped reasons", classes="section-title", id="skipped-title")
+            yield Static("Skipped reasons", classes="section-title", id="skipped-title", markup=False)
             with Vertical(id="skipped-list"):
                 pass
-            yield Static(SKIPPED_EMPTY, classes="muted", id="skipped-empty")
+            yield Static(SKIPPED_EMPTY, classes="muted", id="skipped-empty", markup=False)
 
     # --- state ----------------------------------------------------------------------
 
     def render_state(self, state: UiState) -> None:
         """Bring every line, pill and list up to date with ``state``; cheap and idempotent."""
         self._state = state
-        self.query_one("#horde-age", Static).update(escape(_age_text(state)))
+        self.query_one("#horde-age", Static).update(_age_text(state))
         self.query_one("#horde-stale", Static).display = bool(state.horde_stale)
         self._render_kudos(state)
         self._render_account(state)
@@ -347,7 +354,7 @@ class HordePane(Pane):
             ("#kudos-last", "last reward", _number(reward)),
         )
         for widget_id, label, value in figures:
-            self.query_one(widget_id, Static).update(escape(f"{label}  {value}"))
+            self.query_one(widget_id, Static).update(f"{label}  {value}")
         series = session.get("kudos_per_minute")
         values = tuple(float(value) for value in series) if isinstance(series, list | tuple) else ()
         self.query_one("#kudos-spark", Sparkline).series = values
@@ -368,8 +375,8 @@ class HordePane(Pane):
             self.query_one(widget_id).display = has_account and self._account_details_open
         if account is None:
             return
-        self.query_one("#account-name", Static).update(escape(f"username  {_text(account.get('username'))}"))
-        self.query_one("#account-kudos", Static).update(escape(f"kudos  {_number(account.get('kudos'))}"))
+        self.query_one("#account-name", Static).update(f"username  {_text(account.get('username'))}")
+        self.query_one("#account-kudos", Static).update(f"kudos  {_number(account.get('kudos'))}")
         trusted = bool(account.get("trusted"))
         # ``suspicious`` and ``worker_invited`` are counts in UserDetails, not booleans.
         # Zero suspicion is not suspicious; zero invitations means this account cannot add workers.
@@ -392,7 +399,7 @@ class HordePane(Pane):
             if isinstance(details, dict) and details
             else "breakdown  —"
         )
-        self.query_one("#account-breakdown", Static).update(escape(breakdown))
+        self.query_one("#account-breakdown", Static).update(breakdown)
         usage_lines: list[str] = []
         usage = account.get("usage")
         contributions = account.get("contributions")
@@ -406,7 +413,7 @@ class HordePane(Pane):
                 usage_lines.append(f"contributions megapixelsteps  {_count(contributions['megapixelsteps'])}")
             if contributions.get("fulfillments") is not None:
                 usage_lines.append(f"contributions fulfillments  {_count(contributions['fulfillments'])}")
-        self.query_one("#account-usage", Static).update(escape("\n".join(usage_lines) if usage_lines else "usage  —"))
+        self.query_one("#account-usage", Static).update("\n".join(usage_lines) if usage_lines else "usage  —")
 
     # --- workers ----------------------------------------------------------------------
 
@@ -419,11 +426,19 @@ class HordePane(Pane):
         return [_ROW_PREFIX + _dom_fragment(str(worker.get("id", ""))) for worker in workers]
 
     def _worker_cells(self, worker: dict[str, Any]) -> tuple[str, ...]:
-        """A row's short cells: name · online · model · threads."""
+        """A row's short cells: name · online · model · threads.
+
+        The name and the model list are the horde's text; they go through
+        :func:`~basalt_worker.console.terminal_safe`.
+        """
         online = worker.get("online")
         online_cell = "online" if online is True else "offline" if online is False else _MISSING
         models = worker.get("models")
-        model = ", ".join(str(entry) for entry in models) if isinstance(models, list) and models else _MISSING
+        model = (
+            terminal_safe(", ".join(str(entry) for entry in models))
+            if isinstance(models, list) and models
+            else _MISSING
+        )
         return (_text(worker.get("name")), online_cell, model, _count(worker.get("threads")))
 
     def _session_worker_id(self, workers: list[dict[str, Any]], ids: list[str]) -> str | None:
@@ -503,7 +518,7 @@ class HordePane(Pane):
         selected = self._selected_worker(workers)
         detail = self.query_one("#worker-detail", Static)
         if selected is not None:
-            detail.update(escape(self._worker_detail(selected)))
+            detail.update(self._worker_detail(selected))
         ids = self._worker_dom_ids(workers)
         signature = tuple(
             (worker_id, self._worker_cells(worker)) for worker_id, worker in zip(ids, workers, strict=True)
@@ -514,7 +529,7 @@ class HordePane(Pane):
         self._workers_signature = signature
         rows = []
         for worker, worker_id in zip(workers, ids, strict=True):
-            row = ClickableRow(self._worker_cells(worker), id=worker_id)
+            row = LiteralRow(self._worker_cells(worker), id=worker_id)
             row.set_selected(worker_id == self._selected_worker_id)
             rows.append(row)
         self._rebuild_workers(rows)
@@ -559,7 +574,7 @@ class HordePane(Pane):
             widget = self.query_one(widget_id, Static)
             widget.display = index < len(news)
             if index < len(news):
-                widget.update(escape(_news_text(news[index])))
+                widget.update(_news_text(news[index]))
 
     # --- skipped reasons ---------------------------------------------------------------
 
@@ -575,11 +590,11 @@ class HordePane(Pane):
         listing = self.query_one("#skipped-list", Vertical)
         listing.remove_children()  # the lines carry no DOM ids: the swap cannot collide
         lines = [
-            escape(f"{reason} ×{count} — {SKIPPED_REASONS.get(str(reason), _UNKNOWN_SKIP)}")
+            terminal_safe(f"{reason} ×{count} — {SKIPPED_REASONS.get(str(reason), _UNKNOWN_SKIP)}")
             for reason, count in entries
         ]
         if lines:
-            listing.mount(*[Static(line) for line in lines])
+            listing.mount(*[Static(line, markup=False) for line in lines])
 
     # --- gestures ---------------------------------------------------------------------
 
@@ -603,7 +618,7 @@ class HordePane(Pane):
             return
         selected = self._selected_worker(workers)  # re-validates the selection
         if selected is not None:
-            self.query_one("#worker-detail", Static).update(escape(self._worker_detail(selected)))
+            self.query_one("#worker-detail", Static).update(self._worker_detail(selected))
         self._apply_selection()
 
 

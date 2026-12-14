@@ -9,12 +9,12 @@ from weakref import WeakKeyDictionary
 from pydantic import ValidationError
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.markup import escape
 from textual.widgets import Button, Collapsible, Input, Static
 from textual.worker import Worker, get_current_worker
 
 from basalt_worker.config.settings import Settings
 from basalt_worker.config.store import Secrets, SettingsError, load_secrets, save_secrets
+from basalt_worker.console import terminal_safe
 from basalt_worker.engine.ports import WorkerRefused
 from basalt_worker.tui.messages import FirstRunDone, SettingsSave
 from basalt_worker.tui.panes import Pane
@@ -64,17 +64,19 @@ class SettingsPane(Pane):
         self._ordinary_inputs: dict[str, Input] = {}
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
-        yield Static("", id="first-run", classes="muted")
+        # Result lines carry exception text and the horde's account name: markup off so
+        # they show as they are, terminal_safe so a terminal obeys nothing in them.
+        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
+        yield Static("", id="first-run", classes="muted", markup=False)
         with VerticalScroll(id="settings-fields"):
             with Collapsible(title="API keys", id="credentials", collapsed=False):
-                yield Static("Horde API key", classes="muted")
+                yield Static("Horde API key", classes="muted", markup=False)
                 yield Input(password=True, id="horde-key", placeholder="Enter Horde API key")
                 with Horizontal(id="key-actions"):
                     yield Button("Connect to Horde", id="validate-key", variant="primary")
                     yield Button("Cancel key entry", id="cancel-key")
-                yield Static("", id="key-result", classes="muted")
-                yield Static("Basalt API key · optional", classes="muted")
+                yield Static("", id="key-result", classes="muted", markup=False)
+                yield Static("Basalt API key · optional", classes="muted", markup=False)
                 yield Input(password=True, id="basalt-key", placeholder="Enter Basalt key")
                 yield Button("Save Basalt key", id="save-basalt-key")
             for title, widget_id, password in (
@@ -93,7 +95,7 @@ class SettingsPane(Pane):
                 ("Prompt thinking", "prompt-thinking", False),
                 ("Log level", "log-level", False),
             ):
-                yield Static(title, classes="muted")
+                yield Static(title, classes="muted", markup=False)
                 group = "mode" if widget_id == "engine-mode" else widget_id
                 if group in _CHOICES:
                     with Horizontal(id=widget_id, classes="settings-choice"):
@@ -104,7 +106,7 @@ class SettingsPane(Pane):
         with Horizontal(id="settings-actions"):
             yield Button("Save settings", id="save-settings", variant="primary")
             yield Button("Cancel edits", id="cancel-edits")
-        yield Static("", id="settings-result", classes="muted")
+        yield Static("", id="settings-result", classes="muted", markup=False)
 
     def render_state(self, state: UiState) -> None:
         if self._submitted_settings is not None and state.settings is self._submitted_settings:
@@ -201,7 +203,9 @@ class SettingsPane(Pane):
                         old = load_secrets()
                         save_secrets(Secrets(old.horde_api_key, field.value.strip()))
                     except (OSError, SettingsError) as exc:
-                        self.query_one("#settings-result", Static).update(f"Credential not saved: {escape(str(exc))}")
+                        self.query_one("#settings-result", Static).update(
+                            f"Credential not saved: {terminal_safe(str(exc))}"
+                        )
                     else:
                         field.value = ""
                         self.query_one("#settings-result", Static).update(
@@ -238,10 +242,10 @@ class SettingsPane(Pane):
         except asyncio.CancelledError:
             result.update("Cancelled; key was not saved.")
         except (ValueError, ValidationError, SettingsError, OSError, WorkerRefused) as exc:
-            result.update(f"Key not saved: {escape(str(exc))}")
+            result.update(f"Key not saved: {terminal_safe(str(exc))}")
         else:
             self.query_one("#horde-key", Input).value = ""
-            result.update(f"Validated for {escape(str(account.get('username', 'account')))}; key saved.")
+            result.update(f"Validated for {terminal_safe(str(account.get('username', 'account')))}; key saved.")
         finally:
             self._key_worker = None
 
@@ -273,7 +277,7 @@ class SettingsPane(Pane):
             d["ui"]["log_level"] = self._choices["log-level"]
             settings = Settings.model_validate(d)
         except (ValueError, ValidationError) as exc:
-            self.query_one("#settings-result", Static).update(f"Not saved: {escape(str(exc))}")
+            self.query_one("#settings-result", Static).update(f"Not saved: {terminal_safe(str(exc))}")
             return
         self._submitted_settings = settings
         self.query_one("#settings-result", Static).update("")

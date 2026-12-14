@@ -10,9 +10,9 @@ from typing import ClassVar
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.markup import escape
 from textual.widgets import Input, Static
 
+from basalt_worker.console import terminal_safe
 from basalt_worker.core.model_card import EngineFacts
 from basalt_worker.tui.levels import engine_pill_level
 from basalt_worker.tui.messages import EngineAction
@@ -37,11 +37,12 @@ class EnginePane(Pane):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TITLE, classes="section-title", id="pane-title")
+        # The engine's facts are its text, shown as it is: markup off on every line.
+        yield Static(self.TITLE, classes="section-title", id="pane-title", markup=False)
         with VerticalScroll(id="engine-scroll"):
             with Horizontal():
                 yield Pill("unknown", "muted", id="engine-state")
-                yield Static("", id="engine-mode", classes="muted")
+                yield Static("", id="engine-mode", classes="muted", markup=False)
             for key in (
                 "next-config",
                 "health",
@@ -53,7 +54,7 @@ class EnginePane(Pane):
                 "restart-command",
                 "log",
             ):
-                yield Static("", id=f"engine-{key}", classes="engine-line")
+                yield Static("", id=f"engine-{key}", classes="engine-line", markup=False)
             with Horizontal(classes="engine-controls"):
                 for action, label in (
                     ("launch", "Launch"),
@@ -77,7 +78,7 @@ class EnginePane(Pane):
         next_config = self.query_one("#engine-next-config", Static)
         next_config.display = state.engine_managed
         active = state.settings.engine.active_config if state.settings else None
-        next_config.update(escape(f"Next launch config: {active or 'None selected'}"))
+        next_config.update(f"Next launch config: {active or 'None selected'}")
         health = "reachable" if facts.reachable else "down"
         if state.engine_state in ("down", "error"):
             health = "down"
@@ -154,7 +155,10 @@ class EnginePane(Pane):
         return EngineAction("switch_model", {"model": self.query_one("#model-choice", Input).value})
 
     def _set(self, selector: str, value: str) -> None:
-        self.query_one(selector, Static).update(escape(value))
+        # Engine facts (version, model ids, the log tail) are the engine's text; the
+        # terminal must not obey control characters hidden in them. The widget renders
+        # literally (markup off), so nothing in the text is parsed away.
+        self.query_one(selector, Static).update(terminal_safe(value))
 
     @staticmethod
     def _safe_record(record: Mapping[str, object] | None) -> str:

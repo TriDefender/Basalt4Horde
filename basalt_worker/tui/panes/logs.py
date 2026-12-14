@@ -15,6 +15,7 @@ from textual.containers import Horizontal
 from textual.events import Resize
 from textual.widgets import Checkbox, Input, RichLog, Static
 
+from basalt_worker.console import terminal_safe
 from basalt_worker.logsink import redact
 from basalt_worker.tui.panes import Pane
 from basalt_worker.tui.store import UiState
@@ -144,8 +145,12 @@ class LogsPane(Pane):
         return self._filter_text.casefold() in event.message.casefold()
 
     def _line(self, event) -> str:
-        """One rendered line: ``<LEVEL> <message>``, the message redacted."""
-        return f"{event.level.upper()} {redact(event.message)}"
+        """One rendered line: ``<LEVEL> <message>``, the message redacted.
+
+        The message can carry text that reached the log from outside (an engine or
+        horde error, for one); the terminal must not obey control characters in it.
+        """
+        return terminal_safe(f"{event.level.upper()} {redact(event.message)}")
 
     def _rebuild(self) -> None:
         """Clear the view and rewrite every stored line that passes both filters."""

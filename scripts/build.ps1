@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Python = "python",
+    [string]$Python = (Join-Path $PSScriptRoot "..\.venv\Scripts\python.exe"),
     [string]$Dist = "dist",
     [string]$Work = "build"
 )
@@ -12,11 +12,19 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pendingReceiptPath = $null
 Push-Location $root
 try {
+    if (-not $PSBoundParameters.ContainsKey("Python") -and -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+        throw "Project Python not found. Run 'uv sync --locked --group dev' or specify -Python."
+    }
     $pythonCommand = Get-Command $Python -ErrorAction Stop
     $pythonPath = $pythonCommand.Source
     $platform = & $pythonPath -c "import sys; print(sys.platform)"
     if ($LASTEXITCODE -ne 0 -or $platform -ne "win32") {
         throw "A native Windows Python is required (reported sys.platform='$platform'). No artifact was built."
+    }
+    Write-Host "Build Python: $pythonPath"
+    & $pythonPath -c "import PyInstaller, textual, httpx, pydantic, platformdirs, tomli_w"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Missing build dependencies in $pythonPath. Run 'uv sync --locked --group dev' and retry without -Python."
     }
     $distPath = Join-Path $root $Dist
     $workPath = Join-Path $root $Work
@@ -42,7 +50,7 @@ try {
     }
     $helpText = & $exePath --help 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $helpText -notmatch "--screenshot" -or $helpText -notmatch "--config-dir") {
-        throw "Compiled --help check failed."
+        throw "Compiled --help check failed (exit $LASTEXITCODE):`n$helpText"
     }
 
     $qaRoot = Join-Path ([IO.Path]::GetTempPath()) ("basalt-worker-qa-" + [guid]::NewGuid().ToString("N"))
